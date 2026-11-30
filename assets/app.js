@@ -472,7 +472,7 @@ const GATE_COPY = {
   },
   pass: {
     title: '服务器口令',
-    desc: '这个页面走中转服务器，填访问口令就能用。API Key 藏在服务器上，不会下发到手机。',
+    desc: '口令模式只能用在带后端的地址上（EdgeOne 那台）。GitHub Pages 是纯静态站点，没有服务器，请改用 API Key 直连。',
     placeholder: '访问口令',
     submit: '保存并开始',
     switch: '← 改用 API Key 直连',
@@ -717,6 +717,15 @@ async function streamReply(convo, assistant) {
         save();
         dropPlaceholder = true;
         openGate('口令不对，再试一次。', 'pass');
+        return;
+      }
+
+      // 纯静态托管没有后端：404/405 说明这里只能直连
+      if (response.status === 404 || response.status === 405) {
+        state.passcode = '';
+        save();
+        dropPlaceholder = true;
+        openGate('这个地址没有服务器，改成填 API Key 就能直接对话。', 'key');
         return;
       }
 
