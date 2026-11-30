@@ -81,6 +81,7 @@ const el = {
   convList: $('conv-list'),
   modelSeg: $('model-seg'),
   clearAll: $('btn-clear-all'),
+  settings: $('btn-settings'),
   usageTotal: $('usage-total'),
   title: $('conv-title'),
   modelLabel: $('model-label'),
@@ -848,6 +849,11 @@ el.modelSeg.addEventListener('click', (event) => {
   renderDrawer();
   el.modelLabel.textContent = MODEL_LABEL[state.model];
   toast(`已切换到「${MODEL_LABEL[state.model]}」`);
+});
+
+el.settings.addEventListener('click', () => {
+  closeDrawer();
+  openGate();
 });
 
 el.clearAll.addEventListener('click', () => {
