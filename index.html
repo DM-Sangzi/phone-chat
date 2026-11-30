@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <title>DeepSeek 对话</title>
+    <meta name="description" content="手机端轻量对话页，流式回复，可添加到主屏幕。" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#14161c" media="(prefers-color-scheme: dark)" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="对话" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="./assets/icon-192.png" />
+    <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png" />
+    <link rel="stylesheet" href="./assets/app.css" />
+  </head>
+  <body>
+    <div class="app" id="app">
+      <header class="topbar">
+        <button class="icon-btn" id="btn-menu" type="button" aria-label="全部对话">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h10" />
+          </svg>
+        </button>
+        <div class="brand">
+          <span class="brand-title" id="conv-title">新对话</span>
+          <span class="brand-sub" id="model-label">DeepSeek</span>
+        </div>
+        <button class="icon-btn" id="btn-new" type="button" aria-label="新对话">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+        </button>
+      </header>
+
+      <main class="scroller" id="scroller">
+        <div class="thread" id="thread"></div>
+
+        <section class="empty" id="empty">
+          <div class="empty-mark" aria-hidden="true">
+            <svg viewBox="0 0 48 48">
+              <path d="M13 15.5h22c1.9 0 3.5 1.6 3.5 3.5v11c0 1.9-1.6 3.5-3.5 3.5H24l-7.5 5v-5H13c-1.9 0-3.5-1.6-3.5-3.5V19c0-1.9 1.6-3.5 3.5-3.5Z" />
+            </svg>
+          </div>
+          <h1>今天想聊点什么？</h1>
+          <p class="empty-sub">随问随答，回复实时流出。</p>
+          <div class="chips" id="chips">
+            <button type="button" data-prompt="用三句话解释一下量子纠缠">用三句话解释量子纠缠</button>
+            <button type="button" data-prompt="帮我写一个 Python 脚本，批量重命名文件">写个批量改名脚本</button>
+            <button type="button" data-prompt="把这句话翻译成地道的英文：这事儿有点玄">帮我翻译一句</button>
+            <button type="button" data-prompt="周末去重庆两天，帮我排个不走回头路的行程">重庆两日游行程</button>
+          </div>
+        </section>
+      </main>
+
+      <form class="composer" id="composer" autocomplete="off">
+        <div class="composer-box">
+          <textarea
+            id="input"
+            rows="1"
+            placeholder="给 DeepSeek 发消息…"
+            enterkeyhint="send"
+            maxlength="20000"
+          ></textarea>
+          <button class="send-btn" id="btn-send" type="submit" aria-label="发送">
+            <svg viewBox="0 0 24 24" class="ic-send" aria-hidden="true">
+              <path d="M12 19V5M6 11l6-6 6 6" />
+            </svg>
+            <svg viewBox="0 0 24 24" class="ic-stop" aria-hidden="true">
+              <rect x="7" y="7" width="10" height="10" rx="2" />
+            </svg>
+          </button>
+        </div>
+        <p class="hint">内容由 AI 生成，请仔细甄别</p>
+      </form>
+    </div>
+
+    <div class="drawer-mask" id="drawer-mask" hidden></div>
+    <aside class="drawer" id="drawer" hidden aria-label="对话列表">
+      <div class="drawer-head">
+        <strong>对话</strong>
+        <button class="icon-btn" id="btn-drawer-close" type="button" aria-label="关闭">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      </div>
+      <div class="drawer-list" id="conv-list"></div>
+      <div class="drawer-foot">
+        <div class="usage-total" id="usage-total"></div>
+        <div class="seg" id="model-seg" role="group" aria-label="模型">
+          <button type="button" data-model="deepseek-chat">快速</button>
+          <button type="button" data-model="deepseek-reasoner">深度思考</button>
+        </div>
+        <button class="text-btn danger" id="btn-clear-all" type="button">清空全部对话</button>
+      </div>
+    </aside>
+
+    <div class="gate" id="gate" hidden>
+      <form class="gate-card" id="gate-form">
+        <h2>连接设置</h2>
+        <p id="gate-desc">
+          直连模式：填入你的 DeepSeek API Key。它只保存在这台手机上，请求直接从手机发往 DeepSeek，
+          不经过任何中转服务器。
+        </p>
+        <input
+          id="gate-input"
+          type="password"
+          inputmode="text"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="sk-..."
+          required
+        />
+        <p class="gate-switch">
+          <button type="button" id="gate-mode">改用服务器口令 →</button>
+        </p>
+        <p class="gate-error" id="gate-error" hidden></p>
+        <button type="submit" class="primary-btn" id="gate-submit">保存并开始</button>
+      </form>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+    <script src="./assets/app.js" type="module"></script>
+  </body>
+</html>
