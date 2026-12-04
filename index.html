@@ -8,6 +8,21 @@
     />
     <title>DeepSeek 对话</title>
     <meta name="description" content="手机端轻量对话页，流式回复，可添加到主屏幕。" />
+    <link rel="preconnect" href="https://api.deepseek.com" crossorigin />
+    <link rel="dns-prefetch" href="https://api.deepseek.com" />
+    <style>
+      /* 首屏底色：先铺上，避免白闪 */
+      html,
+      body {
+        background: #ffffff;
+      }
+      @media (prefers-color-scheme: dark) {
+        html,
+        body {
+          background: #14161c;
+        }
+      }
+    </style>
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#14161c" media="(prefers-color-scheme: dark)" />
     <meta name="mobile-web-app-capable" content="yes" />
