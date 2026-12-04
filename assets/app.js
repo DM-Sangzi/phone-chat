@@ -894,7 +894,11 @@ async function readUrl(url) {
 function paintLive() {
   const live = state.live;
   live.reasonEl.hidden = !live.reasoning;
-  if (live.reasoning) live.reasonText.textContent = live.reasoning;
+  if (live.reasoning) {
+    live.reasonText.textContent = live.reasoning;
+    // 边想边显示：思考型模型首字要等几秒，展开让人看到"它在动"
+    if (state.streaming) live.reasonEl.open = !live.content;
+  }
   live.bodyEl.innerHTML =
     renderMD(live.content) +
     (state.streaming ? '<span class="caret"></span>' : '');
