@@ -7,22 +7,74 @@
 
 const STORE_KEY = 'dsh-phone-chat/v1';
 const DEEPSEEK_URL = 'https://api.deepseek.com/chat/completions';
-const MODEL_LABEL = { 'deepseek-chat': '快速', 'deepseek-reasoner': '深度思考' };
+const MODELS = {
+  'deepseek-flash': { label: '快速', vision: true },
+  'deepseek-v4-pro': { label: '深度思考', vision: false },
+};
+const LEGACY_MODELS = { 'deepseek-chat': 'deepseek-flash', 'deepseek-reasoner': 'deepseek-v4-pro' };
 const SUGGESTIONS_FALLBACK = '新对话';
+const MAX_IMAGES = 4;
+const MAX_FILES = 4;
+const MAX_FILE_CHARS = 120000;
+
+const TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'web_search',
+      description: '搜索互联网，适合新闻、时事、你不确定的事实。',
+      parameters: {
+        type: 'object',
+        properties: { query: { type: 'string', description: '搜索关键词，简短准确' } },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_weather',
+      description: '查询某个城市当前的实时天气和今日气温范围。',
+      parameters: {
+        type: 'object',
+        properties: { city: { type: 'string', description: '城市名，中文或英文均可' } },
+        required: ['city'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'read_url',
+      description: '读取一个网页的正文内容。当用户给出链接、或需要查看某个具体页面时使用。',
+      parameters: {
+        type: 'object',
+        properties: { url: { type: 'string', description: '完整的 http/https 链接' } },
+        required: ['url'],
+      },
+    },
+  },
+];
 
 /* ---------------- state ---------------- */
 
 const state = {
   convos: [],
   activeId: null,
-  model: 'deepseek-chat',
+  model: 'deepseek-flash',
   apiKey: '',
   passcode: '',
   authMode: 'key',
+  webSearch: false,
+  attachments: [],
   streaming: false,
   controller: null,
   live: null,
 };
+
+function modelLabel(id) {
+  return MODELS[id]?.label ?? id;
+}
 
 function uid() {
   if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
@@ -35,7 +87,11 @@ function load() {
     if (!raw) return;
     const data = JSON.parse(raw);
     if (Array.isArray(data.convos)) state.convos = data.convos;
-    if (typeof data.model === 'string' && MODEL_LABEL[data.model]) state.model = data.model;
+    if (typeof data.model === 'string') {
+      const migrated = LEGACY_MODELS[data.model] ?? data.model;
+      if (MODELS[migrated]) state.model = migrated;
+    }
+    if (typeof data.webSearch === 'boolean') state.webSearch = data.webSearch;
     if (typeof data.apiKey === 'string') state.apiKey = data.apiKey;
     if (typeof data.passcode === 'string') state.passcode = data.passcode;
     if (data.authMode === 'key' || data.authMode === 'pass') state.authMode = data.authMode;
@@ -45,17 +101,47 @@ function load() {
   }
 }
 
+// 图片和文件内容很占地方：只保留最近 6 条消息里的原始数据，更早的变成占位标签
+function serializeConvos() {
+  return state.convos.slice(0, 60).map((convo) => ({
+    ...convo,
+    messages: convo.messages.map((message, index) => {
+      const keep = index >= convo.messages.length - 6;
+      const out = { role: message.role, content: message.content ?? '' };
+      if (message.reasoning) out.reasoning = message.reasoning;
+      if (message.usage) out.usage = message.usage;
+      if (message.error) out.error = message.error;
+      if (message.images?.length) {
+        out.images = message.images.map((img) =>
+          keep && img.dataUrl && img.dataUrl.length < 400000
+            ? { name: img.name, dataUrl: img.dataUrl, w: img.w, h: img.h }
+            : { name: img.name, dropped: true },
+        );
+      }
+      if (message.files?.length) {
+        out.files = message.files.map((file) =>
+          keep && file.text && file.text.length <= 20000
+            ? { name: file.name, text: file.text }
+            : { name: file.name, dropped: true },
+        );
+      }
+      return out;
+    }),
+  }));
+}
+
 function save() {
   try {
     localStorage.setItem(
       STORE_KEY,
       JSON.stringify({
-        convos: state.convos.slice(0, 60),
+        convos: serializeConvos(),
         activeId: state.activeId,
         model: state.model,
         apiKey: state.apiKey,
         passcode: state.passcode,
         authMode: state.authMode,
+        webSearch: state.webSearch,
       }),
     );
   } catch {
@@ -73,6 +159,12 @@ const el = {
   input: $('input'),
   composer: $('composer'),
   send: $('btn-send'),
+  attachBtn: $('btn-attach'),
+  attachMenu: $('attach-menu'),
+  attachStrip: $('attach-strip'),
+  pickImage: $('pick-image'),
+  pickFile: $('pick-file'),
+  webSearch: $('web-search'),
   menu: $('btn-menu'),
   newChat: $('btn-new'),
   drawer: $('drawer'),
@@ -332,22 +424,65 @@ function renderThread() {
   el.thread.innerHTML = '';
   for (const message of messages) el.thread.appendChild(messageNode(message));
   el.title.textContent = convo?.title && convo.title !== SUGGESTIONS_FALLBACK ? convo.title : '新对话';
-  el.modelLabel.textContent = MODEL_LABEL[state.model];
+  el.modelLabel.textContent = modelLabel(state.model);
   scrollToBottom(true);
+}
+
+function filePill(label, warn) {
+  const pill = document.createElement('span');
+  pill.className = 'file-pill';
+  pill.innerHTML =
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
+  const text = document.createElement('span');
+  text.textContent = label;
+  if (warn) text.style.color = 'var(--muted)';
+  pill.appendChild(text);
+  return pill;
 }
 
 function messageNode(message) {
   const wrap = document.createElement('div');
   if (message.role === 'user') {
     wrap.className = 'msg msg-user';
-    const bubble = document.createElement('div');
-    bubble.className = 'bubble';
-    bubble.textContent = message.content;
-    wrap.appendChild(bubble);
+    if (message.content) {
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble';
+      bubble.textContent = message.content;
+      wrap.appendChild(bubble);
+    }
+    if (message.images?.length) {
+      const box = document.createElement('div');
+      box.className = 'msg-images';
+      for (const img of message.images) {
+        if (img.dataUrl) {
+          const el = document.createElement('img');
+          el.src = img.dataUrl;
+          el.alt = img.name || '图片';
+          box.appendChild(el);
+        } else {
+          box.appendChild(filePill(`${img.name || '图片'}（重新打开后不再保留）`, true));
+        }
+      }
+      wrap.appendChild(box);
+    }
+    if (message.files?.length) {
+      const box = document.createElement('div');
+      box.className = 'msg-files';
+      for (const file of message.files) {
+        box.appendChild(filePill(file.dropped ? `${file.name}（内容未保留）` : file.name));
+      }
+      wrap.appendChild(box);
+    }
     return wrap;
   }
 
   wrap.className = 'msg msg-assistant';
+  if (message.searchQuery) {
+    const note = document.createElement('div');
+    note.className = 'search-note static';
+    note.textContent = `已联网搜索：${message.searchQuery}`;
+    wrap.appendChild(note);
+  }
   if (message.reasoning) wrap.appendChild(reasonNode(message.reasoning));
 
   const body = document.createElement('div');
@@ -399,7 +534,7 @@ function scrollToBottom(force) {
 }
 
 function updateSendButton() {
-  const hasText = el.input.value.trim().length > 0;
+  const hasText = el.input.value.trim().length > 0 || state.attachments.length > 0;
   el.send.classList.toggle('streaming', state.streaming);
   el.send.classList.toggle('ready', !state.streaming && hasText);
   el.send.setAttribute('aria-label', state.streaming ? '停止生成' : '发送');
@@ -606,6 +741,143 @@ function describeError(status, detail) {
   return message || `请求失败（${status}）`;
 }
 
+/* ---------------- 附件与搜索 ---------------- */
+
+/** 把本地消息整理成接口能吃的格式：文件拼进文本，图片变成 image_url 分片 */
+function buildApiMessages(messages) {
+  const out = [];
+  for (const message of messages.slice(-20)) {
+    let text = (message.content ?? '').trim();
+    for (const file of message.files ?? []) {
+      if (!file.text) continue;
+      text += `\n\n【用户上传的文件：${file.name}】\n\`\`\`\n${file.text}\n\`\`\``;
+    }
+    const images = (message.images ?? []).filter((img) => img.dataUrl);
+    if (!text && !images.length) continue;
+
+    if (images.length) {
+      const parts = [];
+      if (text) parts.push({ type: 'text', text });
+      for (const img of images) parts.push({ type: 'image_url', image_url: { url: img.dataUrl } });
+      out.push({ role: message.role, content: parts });
+    } else {
+      out.push({ role: message.role, content: text });
+    }
+  }
+  return out;
+}
+
+async function callOnce(messages, extra, signal, model) {
+  const response = await fetch(DEEPSEEK_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${state.apiKey}` },
+    body: JSON.stringify({ model, messages, stream: false, ...extra }),
+    signal,
+  });
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null);
+    throw new Error(describeError(response.status, detail));
+  }
+  return response.json();
+}
+
+function stripHtml(text) {
+  return String(text ?? '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&#39;/g, "'")
+    .trim();
+}
+
+/** 三个源都允许浏览器跨域、都不需要 key：
+ *  必应（经 r.jina.ai 中转，能拿到真实结果）/ 中文维基 / DuckDuckGo 即时答案
+ */
+async function runWebSearch(query) {
+  const keyword = String(query ?? '').trim().slice(0, 200);
+  if (!keyword) return '（搜索关键词为空）';
+  const encoded = encodeURIComponent(keyword);
+
+  const bingTask = fetch(`https://r.jina.ai/https://www.bing.com/search?q=${encoded}`, {
+    headers: { 'x-respond-with': 'text' },
+  })
+    .then((res) => (res.ok ? res.text() : ''))
+    .catch(() => '');
+
+  const wikiTask = fetch(
+    `https://zh.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encoded}&srlimit=3&format=json&origin=*`,
+  )
+    .then((res) => res.json())
+    .catch(() => null);
+
+  const ddgTask = fetch(`https://api.duckduckgo.com/?q=${encoded}&format=json&no_html=1&skip_disambig=1`)
+    .then((res) => res.json())
+    .catch(() => null);
+
+  const [bing, wiki, ddg] = await Promise.allSettled([bingTask, wikiTask, ddgTask]);
+  const blocks = [];
+
+  if (bing.status === 'fulfilled' && bing.value) {
+    // Jina 会把整页转成纯文本，开头是导航噪音，取一段给模型足够
+    blocks.push('【必应搜索结果】\n' + bing.value.replace(/\n{3,}/g, '\n\n').slice(0, 4000));
+  }
+
+  if (wiki.status === 'fulfilled' && wiki.value?.query?.search?.length) {
+    blocks.push(
+      '【维基百科】\n' +
+        wiki.value.query.search
+          .map((hit) => `- ${hit.title}：${stripHtml(hit.snippet)}`)
+          .join('\n'),
+    );
+  }
+
+  if (ddg.status === 'fulfilled' && ddg.value) {
+    const lines = [];
+    if (ddg.value.AbstractText) lines.push(`- ${ddg.value.AbstractText}`);
+    for (const topic of (ddg.value.RelatedTopics ?? []).slice(0, 3)) {
+      if (topic?.Text) lines.push(`- ${topic.Text}`);
+    }
+    if (lines.length) blocks.push('【DuckDuckGo 摘要】\n' + lines.join('\n'));
+  }
+
+  if (!blocks.length) return `没有找到「${keyword}」的相关资料，请直接基于已有知识回答，并说明无法联网核实。`;
+  return `搜索关键词：${keyword}\n\n${blocks.join('\n\n')}`.slice(0, 7000);
+}
+
+/** 实时天气：wttr.in 的 JSON 接口，免 key、允许跨域 */
+async function getWeather(city) {
+  const name = String(city ?? '').trim().slice(0, 40);
+  if (!name) return '（没有提供城市名）';
+  const res = await fetch(`https://wttr.in/${encodeURIComponent(name)}?format=j1&lang=zh`);
+  if (!res.ok) return `查天气失败（${res.status}）`;
+  const data = await res.json();
+
+  const current = data.current_condition?.[0] ?? {};
+  const area = data.nearest_area?.[0]?.areaName?.[0]?.value ?? name;
+  const country = data.nearest_area?.[0]?.country?.[0]?.value ?? '';
+  const desc = current.lang_zh?.[0]?.value ?? current.weatherDesc?.[0]?.value ?? '';
+  const today = data.weather?.[0] ?? {};
+
+  return [
+    `城市：${area}${country ? '（' + country + '）' : ''}`,
+    `现在：${current.temp_C}°C，体感 ${current.FeelsLikeC}°C，${desc}`,
+    `湿度 ${current.humidity}%，风速 ${current.windspeedKmph} km/h，气压 ${current.pressure} hPa`,
+    `今日气温：${today.mintempC}~${today.maxtempC}°C`,
+  ].join('\n');
+}
+
+/** 读网页：r.jina.ai 把页面转成纯文本，免 key、允许跨域 */
+async function readUrl(url) {
+  const target = String(url ?? '').trim();
+  if (!/^https?:\/\//i.test(target)) return '（不是合法的 http/https 链接）';
+  const res = await fetch(`https://r.jina.ai/${target}`, { headers: { 'x-respond-with': 'text' } });
+  if (!res.ok) return `读取失败（${res.status}）`;
+  const text = await res.text();
+  return `网页：${target}\n${text.replace(/\n{3,}/g, '\n\n').slice(0, 5000)}`;
+}
+
 function paintLive() {
   const live = state.live;
   live.reasonEl.hidden = !live.reasoning;
@@ -640,13 +912,15 @@ async function streamReply(convo, assistant) {
 
   state.live = { el: liveNode, bodyEl, reasonEl, reasonText, content: '', reasoning: '' };
 
-  const payload = {
-    model: state.model,
-    messages: convo.messages
-      .slice(0, -1)
-      .filter((m) => m.role === 'user' || m.role === 'assistant')
-      .map((m) => ({ role: m.role, content: m.content })),
-  };
+  const noteEl = document.createElement('div');
+  noteEl.className = 'search-note';
+  noteEl.hidden = true;
+  liveNode.insertBefore(noteEl, bodyEl);
+
+  const apiMessages = buildApiMessages(convo.messages.slice(0, -1));
+  const hasImages = apiMessages.some((m) => Array.isArray(m.content));
+  const model = hasImages && !MODELS[state.model]?.vision ? 'deepseek-flash' : state.model;
+  if (hasImages && !MODELS[state.model]?.vision) toast('图片要用视觉模型，本次自动切到「快速」');
 
   let failure = null;
   let dropPlaceholder = false;
@@ -678,6 +952,99 @@ async function streamReply(convo, assistant) {
   };
 
   try {
+    let finalMessages = apiMessages;
+
+    // 联网：先让模型决定要不要搜，再带着搜索结果回答
+    if (state.webSearch && state.apiKey) {
+      noteEl.hidden = false;
+      noteEl.textContent = '正在判断要不要联网…';
+
+      let planMessage = null;
+      try {
+        const plan = await callOnce(apiMessages, { tools: TOOLS, tool_choice: 'auto' }, controller.signal, model);
+        planMessage = plan?.choices?.[0]?.message ?? null;
+      } catch {
+        planMessage = null; // 规划失败就退化成直接搜
+      }
+
+      const results = [];
+      const notes = [];
+
+      for (const call of planMessage?.tool_calls ?? []) {
+        const name = call.function?.name;
+        let args = {};
+        try {
+          args = JSON.parse(call.function?.arguments ?? '{}');
+        } catch {
+          args = {};
+        }
+
+        try {
+          if (name === 'web_search') {
+            const q = String(args.query ?? '').trim().slice(0, 100);
+            if (!q) continue;
+            noteEl.textContent = `正在搜索：${q}`;
+            results.push(await runWebSearch(q));
+            notes.push(`搜索「${q}」`);
+          } else if (name === 'get_weather') {
+            const city = String(args.city ?? '').trim().slice(0, 40);
+            if (!city) continue;
+            noteEl.textContent = `正在查天气：${city}`;
+            results.push(await getWeather(city));
+            notes.push(`天气「${city}」`);
+          } else if (name === 'read_url') {
+            const url = String(args.url ?? '').trim();
+            if (!/^https?:\/\//i.test(url)) continue;
+            noteEl.textContent = '正在读取网页…';
+            results.push(await readUrl(url));
+            notes.push('读取网页');
+          }
+        } catch (error) {
+          results.push(`工具 ${name} 执行失败：${error?.message ?? '未知错误'}`);
+        }
+      }
+
+      // 模型既没调工具也没直接回答：拿用户最后一句兜底搜一次
+      if (!results.length && !planMessage?.content) {
+        const last = apiMessages[apiMessages.length - 1];
+        const fallback = typeof last?.content === 'string' ? last.content.slice(0, 100) : '';
+        if (fallback) {
+          noteEl.textContent = `正在搜索：${fallback}`;
+          try {
+            results.push(await runWebSearch(fallback));
+            notes.push(`搜索「${fallback}」`);
+          } catch {
+            /* 搜不到就算了，让模型自己回答 */
+          }
+        }
+      }
+
+      if (results.length) {
+        noteEl.hidden = true;
+        assistant.searchQuery = notes.join(' · ') || '联网';
+        // 这套接口不接受 tool 消息回传（试过四种格式都 400），
+        // 所以把工具结果作为 system 资料注入，稳定且不损失效果。
+        finalMessages = [
+          {
+            role: 'system',
+            content:
+              '下面是刚刚联网获取的资料，回答时优先采用；资料不足时请说明「没有查到可靠信息」，不要编造。\n\n' +
+              results.join('\n\n'),
+          },
+          ...apiMessages,
+        ];
+      } else {
+        noteEl.hidden = true;
+        if (planMessage?.content) {
+          // 模型觉得不用联网，直接用这次的回答，省一次请求
+          assistant.content = planMessage.content;
+          state.live.content = planMessage.content;
+          paintLive();
+          return;
+        }
+      }
+    }
+
     if (state.apiKey) {
       // 直连：浏览器 → DeepSeek，key 不出这台手机
       const response = await fetch(DEEPSEEK_URL, {
@@ -686,7 +1053,7 @@ async function streamReply(convo, assistant) {
           'content-type': 'application/json',
           authorization: `Bearer ${state.apiKey}`,
         },
-        body: JSON.stringify({ ...payload, stream: true, stream_options: { include_usage: true } }),
+        body: JSON.stringify({ model, messages: finalMessages, stream: true, stream_options: { include_usage: true } }),
         signal: controller.signal,
       });
 
@@ -709,7 +1076,7 @@ async function streamReply(convo, assistant) {
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-passcode': state.passcode },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ model, messages: finalMessages }),
         signal: controller.signal,
       });
 
@@ -765,7 +1132,10 @@ async function streamReply(convo, assistant) {
 
 function send(text) {
   const trimmed = text.trim();
-  if (!trimmed || state.streaming) return;
+  if (state.streaming) return;
+
+  const pending = state.attachments.slice();
+  if (!trimmed && !pending.length) return;
 
   if (!state.apiKey && !state.passcode) {
     openGate();
@@ -773,9 +1143,20 @@ function send(text) {
   }
 
   const convo = activeConvo() ?? newConvo();
-  if (!convo.messages.length) convo.title = titleFrom(trimmed);
-  convo.messages.push({ role: 'user', content: trimmed });
+  const message = { role: 'user', content: trimmed };
+  const images = pending.filter((item) => item.kind === 'image');
+  const files = pending.filter((item) => item.kind === 'file');
+  if (images.length) message.images = images.map(({ kind, ...rest }) => rest);
+  if (files.length) message.files = files.map(({ kind, ...rest }) => rest);
+
+  if (!convo.messages.length) {
+    convo.title = titleFrom(trimmed || (images.length ? '图片' : '文件'));
+  }
+  convo.messages.push(message);
   convo.updatedAt = Date.now();
+
+  state.attachments = [];
+  renderAttachStrip();
 
   const assistant = { role: 'assistant', content: '', reasoning: '', error: null };
   convo.messages.push(assistant);
@@ -786,6 +1167,139 @@ function send(text) {
   updateSendButton();
 
   streamReply(convo, assistant);
+}
+
+/* ---------------- 附件 ---------------- */
+
+function fileIcon() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.style.cssText = 'width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round';
+  svg.innerHTML = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>';
+  return svg;
+}
+
+function renderAttachStrip() {
+  const items = state.attachments;
+  el.attachStrip.hidden = items.length === 0;
+  el.attachStrip.innerHTML = '';
+
+  items.forEach((item, index) => {
+    const chip = document.createElement('div');
+    chip.className = 'attach-chip';
+
+    if (item.kind === 'image') {
+      const img = document.createElement('img');
+      img.src = item.dataUrl;
+      img.alt = item.name;
+      chip.appendChild(img);
+    } else {
+      chip.appendChild(fileIcon());
+    }
+
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = item.name;
+    const size = document.createElement('span');
+    size.className = 'size';
+    size.textContent =
+      item.kind === 'image' ? `${item.w}×${item.h}` : `${Math.max(1, Math.round((item.text?.length ?? 0) / 1000))}k 字符`;
+    meta.append(name, size);
+    chip.appendChild(meta);
+
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'remove';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', '移除附件');
+    remove.addEventListener('click', () => {
+      state.attachments.splice(index, 1);
+      renderAttachStrip();
+      updateSendButton();
+    });
+    chip.appendChild(remove);
+    el.attachStrip.appendChild(chip);
+  });
+}
+
+function loadBitmap(file) {
+  if (typeof createImageBitmap === 'function') return createImageBitmap(file);
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      resolve(img);
+      URL.revokeObjectURL(url);
+    };
+    img.onerror = () => {
+      reject(new Error('无法解码'));
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  });
+}
+
+async function readImageFile(file) {
+  const bitmap = await loadBitmap(file);
+  const maxSide = 1400;
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, width, height);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+  bitmap.close?.();
+  if (dataUrl.length > 1_400_000) throw new Error('图片太大');
+  return { kind: 'image', name: file.name || '图片', dataUrl, w: width, h: height, size: file.size };
+}
+
+async function addImages(files) {
+  for (const file of files) {
+    const count = state.attachments.filter((item) => item.kind === 'image').length;
+    if (count >= MAX_IMAGES) {
+      toast(`最多 ${MAX_IMAGES} 张图片`);
+      break;
+    }
+    try {
+      state.attachments.push(await readImageFile(file));
+    } catch (error) {
+      toast(`读不了这张图：${file.name || '未知文件'}`);
+    }
+  }
+  renderAttachStrip();
+  updateSendButton();
+}
+
+async function addFiles(files) {
+  for (const file of files) {
+    const count = state.attachments.filter((item) => item.kind === 'file').length;
+    if (count >= MAX_FILES) {
+      toast(`最多 ${MAX_FILES} 个文件`);
+      break;
+    }
+    if (file.size > 400 * 1024) {
+      toast(`${file.name} 超过 400KB，先传个小点的`);
+      continue;
+    }
+    try {
+      const text = await file.text();
+      state.attachments.push({
+        kind: 'file',
+        name: file.name,
+        text: text.slice(0, MAX_FILE_CHARS),
+        size: file.size,
+      });
+    } catch {
+      toast(`读不了 ${file.name}`);
+    }
+  }
+  renderAttachStrip();
+  updateSendButton();
 }
 
 function stop() {
@@ -801,6 +1315,43 @@ function autosize() {
 }
 
 el.input.addEventListener('input', autosize);
+
+/* 附件按钮与菜单 */
+el.attachBtn.addEventListener('click', (event) => {
+  event.stopPropagation();
+  el.attachMenu.hidden = !el.attachMenu.hidden;
+});
+
+document.addEventListener('click', (event) => {
+  if (el.attachMenu.hidden) return;
+  if (el.attachMenu.contains(event.target) || el.attachBtn.contains(event.target)) return;
+  el.attachMenu.hidden = true;
+});
+
+el.attachMenu.addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-act]');
+  if (!button) return;
+  el.attachMenu.hidden = true;
+  if (button.dataset.act === 'image') el.pickImage.click();
+  else el.pickFile.click();
+});
+
+el.pickImage.addEventListener('change', async () => {
+  await addImages([...el.pickImage.files]);
+  el.pickImage.value = '';
+});
+
+el.pickFile.addEventListener('change', async () => {
+  await addFiles([...el.pickFile.files]);
+  el.pickFile.value = '';
+});
+
+/* 联网开关 */
+el.webSearch.addEventListener('change', () => {
+  state.webSearch = el.webSearch.checked;
+  save();
+  toast(state.webSearch ? '联网搜索已开启' : '联网搜索已关闭');
+});
 
 el.input.addEventListener('keydown', (event) => {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
@@ -847,8 +1398,8 @@ el.modelSeg.addEventListener('click', (event) => {
   state.model = button.dataset.model;
   save();
   renderDrawer();
-  el.modelLabel.textContent = MODEL_LABEL[state.model];
-  toast(`已切换到「${MODEL_LABEL[state.model]}」`);
+  el.modelLabel.textContent = modelLabel(state.model);
+  toast(`已切换到「${modelLabel(state.model)}」`);
 });
 
 el.settings.addEventListener('click', () => {
@@ -924,8 +1475,10 @@ el.empty.addEventListener('click', (event) => {
 
 function boot() {
   load();
+  el.webSearch.checked = state.webSearch;
   renderThread();
   renderDrawer();
+  renderAttachStrip();
   autosize();
   updateSendButton();
 
