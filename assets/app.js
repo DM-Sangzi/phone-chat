@@ -1,5 +1,9 @@
-/* 手机端轻量对话页 —�?无依赖实�? * 两种连接方式�? *   直连：浏览器直接请求 api.deepseek.com（key 只存在本机）
- *   服务器：请求 /api/chat（口令鉴权，适合不希�?key 落在手机上时�? * 对话与设置全部存在本�?localStorage�? */
+/* 手机端轻量对话页 —— 无依赖实现
+ * 两种连接方式：
+ *   直连：浏览器直接请求 api.deepseek.com（key 只存在本机）
+ *   服务器：请求 /api/chat（口令鉴权，适合不希望 key 落在手机上时）
+ * 对话与设置全部存在本机 localStorage。
+ */
 
 const STORE_KEY = 'dsh-phone-chat/v1';
 const DEEPSEEK_URL = 'https://api.deepseek.com/chat/completions';
@@ -8,8 +12,8 @@ const MODELS = {
   'deepseek-v4-pro': { label: 'V4 Pro', vision: false },
 };
 const LEGACY_MODELS = { 'deepseek-chat': 'deepseek-flash', 'deepseek-reasoner': 'deepseek-v4-pro' };
-const BUILD = '2026-12-04 附件�?;
-const SUGGESTIONS_FALLBACK = '新对�?;
+const BUILD = '2026-12-04 缓存版';
+const SUGGESTIONS_FALLBACK = '新对话';
 const MAX_IMAGES = 4;
 const MAX_FILES = 4;
 const MAX_FILE_CHARS = 120000;
@@ -19,10 +23,10 @@ const TOOLS = [
     type: 'function',
     function: {
       name: 'web_search',
-      description: '搜索互联网，适合新闻、时事、你不确定的事实�?,
+      description: '搜索互联网，适合新闻、时事、你不确定的事实。',
       parameters: {
         type: 'object',
-        properties: { query: { type: 'string', description: '搜索关键词，简短准�? } },
+        properties: { query: { type: 'string', description: '搜索关键词，简短准确' } },
         required: ['query'],
       },
     },
@@ -31,10 +35,10 @@ const TOOLS = [
     type: 'function',
     function: {
       name: 'get_weather',
-      description: '查询某个城市当前的实时天气和今日气温范围�?,
+      description: '查询某个城市当前的实时天气和今日气温范围。',
       parameters: {
         type: 'object',
-        properties: { city: { type: 'string', description: '城市名，中文或英文均�? } },
+        properties: { city: { type: 'string', description: '城市名，中文或英文均可' } },
         required: ['city'],
       },
     },
@@ -43,10 +47,10 @@ const TOOLS = [
     type: 'function',
     function: {
       name: 'read_url',
-      description: '读取一个网页的正文内容。当用户给出链接、或需要查看某个具体页面时使用�?,
+      description: '读取一个网页的正文内容。当用户给出链接、或需要查看某个具体页面时使用。',
       parameters: {
         type: 'object',
-        properties: { url: { type: 'string', description: '完整�?http/https 链接' } },
+        properties: { url: { type: 'string', description: '完整的 http/https 链接' } },
         required: ['url'],
       },
     },
@@ -94,11 +98,12 @@ function load() {
     if (data.authMode === 'key' || data.authMode === 'pass') state.authMode = data.authMode;
     if (typeof data.activeId === 'string') state.activeId = data.activeId;
   } catch {
-    /* 损坏的数据直接忽略，不阻塞启�?*/
+    /* 损坏的数据直接忽略，不阻塞启动 */
   }
 }
 
-// 图片和文件内容很占地方：只保留最�?6 条消息里的原始数据，更早的变成占位标�?function serializeConvos() {
+// 图片和文件内容很占地方：只保留最近 6 条消息里的原始数据，更早的变成占位标签
+function serializeConvos() {
   return state.convos.slice(0, 60).map((convo) => ({
     ...convo,
     messages: convo.messages.map((message, index) => {
@@ -399,7 +404,7 @@ function newConvo() {
 
 function titleFrom(text) {
   const clean = text.replace(/\s+/g, ' ').trim();
-  return clean.length > 26 ? clean.slice(0, 26) + '�? : clean || SUGGESTIONS_FALLBACK;
+  return clean.length > 26 ? clean.slice(0, 26) + '…' : clean || SUGGESTIONS_FALLBACK;
 }
 
 function relTime(ts) {
@@ -409,7 +414,7 @@ function relTime(ts) {
   if (diff < 86400e3) return `${Math.floor(diff / 3600e3)} 小时前`;
   if (diff < 172800e3) return '昨天';
   const date = new Date(ts);
-  return `${date.getMonth() + 1} �?${date.getDate()} 日`;
+  return `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
 }
 
 /* ---------------- rendering ---------------- */
@@ -420,7 +425,7 @@ function renderThread() {
   el.empty.hidden = messages.length > 0;
   el.thread.innerHTML = '';
   for (const message of messages) el.thread.appendChild(messageNode(message));
-  el.title.textContent = convo?.title && convo.title !== SUGGESTIONS_FALLBACK ? convo.title : '新对�?;
+  el.title.textContent = convo?.title && convo.title !== SUGGESTIONS_FALLBACK ? convo.title : '新对话';
   el.modelLabel.textContent = modelLabel(state.model);
   scrollToBottom(true);
 }
@@ -503,7 +508,7 @@ function messageNode(message) {
     if (message.usage?.total_tokens) {
       const usage = document.createElement('span');
       usage.className = 'usage';
-      usage.textContent = `${message.usage.total_tokens} tokens（入 ${message.usage.prompt_tokens ?? '?'} / �?${message.usage.completion_tokens ?? '?'}）`;
+      usage.textContent = `${message.usage.total_tokens} tokens（入 ${message.usage.prompt_tokens ?? '?'} / 出 ${message.usage.completion_tokens ?? '?'}）`;
       meta.appendChild(usage);
     }
     wrap.appendChild(meta);
@@ -517,7 +522,7 @@ function reasonNode(text) {
   details.className = 'reason';
   details.open = false;
   const summary = document.createElement('summary');
-  summary.textContent = '思考过�?;
+  summary.textContent = '思考过程';
   const body = document.createElement('div');
   body.textContent = text;
   details.append(summary, body);
@@ -534,7 +539,7 @@ function updateSendButton() {
   const hasText = el.input.value.trim().length > 0 || state.attachments.length > 0;
   el.send.classList.toggle('streaming', state.streaming);
   el.send.classList.toggle('ready', !state.streaming && hasText);
-  el.send.setAttribute('aria-label', state.streaming ? '停止生成' : '发�?);
+  el.send.setAttribute('aria-label', state.streaming ? '停止生成' : '发送');
 }
 
 function renderDrawer() {
@@ -543,7 +548,7 @@ function renderDrawer() {
   if (!list.length) {
     const empty = document.createElement('div');
     empty.className = 'drawer-empty';
-    empty.textContent = '还没有对话，发一条消息就会出现在这里�?;
+    empty.textContent = '还没有对话，发一条消息就会出现在这里。';
     el.convList.appendChild(empty);
   }
   for (const convo of list) {
@@ -590,7 +595,7 @@ function renderDrawer() {
     (sum, convo) => sum + convo.messages.reduce((inner, message) => inner + (message.usage?.total_tokens ?? 0), 0),
     0,
   );
-  el.usageTotal.textContent = total ? `本机累计 ${total.toLocaleString('zh-CN')} tokens` : '本机还没�?token 用量';
+  el.usageTotal.textContent = total ? `本机累计 ${total.toLocaleString('zh-CN')} tokens` : '本机还没有 token 用量';
 }
 
 /* ---------------- gate ---------------- */
@@ -598,17 +603,17 @@ function renderDrawer() {
 const GATE_COPY = {
   key: {
     title: '连接设置',
-    desc: '直连模式：填入你�?DeepSeek API Key。它只保存在这台手机上，请求直接从手机发往 DeepSeek，不经过任何中转服务器�?,
+    desc: '直连模式：填入你的 DeepSeek API Key。它只保存在这台手机上，请求直接从手机发往 DeepSeek，不经过任何中转服务器。',
     placeholder: 'sk-...',
-    submit: '保存并开�?,
-    switch: '改用服务器口�?�?,
+    submit: '保存并开始',
+    switch: '改用服务器口令 →',
   },
   pass: {
-    title: '服务器口�?,
-    desc: '口令模式只能用在带后端的地址上（EdgeOne 那台）。GitHub Pages 是纯静态站点，没有服务器，请改�?API Key 直连�?,
+    title: '服务器口令',
+    desc: '口令模式只能用在带后端的地址上（EdgeOne 那台）。GitHub Pages 是纯静态站点，没有服务器，请改用 API Key 直连。',
     placeholder: '访问口令',
-    submit: '保存并开�?,
-    switch: '�?改用 API Key 直连',
+    submit: '保存并开始',
+    switch: '← 改用 API Key 直连',
   },
 };
 
@@ -732,22 +737,22 @@ async function readDeepSeek(response, onEvent) {
 function describeError(status, detail) {
   const message = detail?.error?.message;
   if (status === 401) return 'API Key 无效';
-  if (status === 402) return '账户余额不足，去 platform.deepseek.com 充�?;
-  if (status === 429) return '请求太频繁，缓一下再�?;
+  if (status === 402) return '账户余额不足，去 platform.deepseek.com 充值';
+  if (status === 429) return '请求太频繁，缓一下再试';
   if (status >= 500) return '模型服务暂时不可用，稍后重试';
-  return message || `请求失败�?{status}）`;
+  return message || `请求失败（${status}）`;
 }
 
-/* ---------------- 附件与搜�?---------------- */
+/* ---------------- 附件与搜索 ---------------- */
 
-/** 把本地消息整理成接口能吃的格式：文件拼进文本，图片变�?image_url 分片 */
+/** 把本地消息整理成接口能吃的格式：文件拼进文本，图片变成 image_url 分片 */
 function buildApiMessages(messages) {
   const out = [];
   for (const message of messages.slice(-20)) {
     let text = (message.content ?? '').trim();
     for (const file of message.files ?? []) {
       if (!file.text) continue;
-      text += `\n\n【用户上传的文件�?{file.name}】\n\`\`\`\n${file.text}\n\`\`\``;
+      text += `\n\n【用户上传的文件：${file.name}】\n\`\`\`\n${file.text}\n\`\`\``;
     }
     const images = (message.images ?? []).filter((img) => img.dataUrl);
     if (!text && !images.length) continue;
@@ -789,11 +794,12 @@ function stripHtml(text) {
     .trim();
 }
 
-/** 三个源都允许浏览器跨域、都不需�?key�? *  必应（经 r.jina.ai 中转，能拿到真实结果�? 中文维基 / DuckDuckGo 即时答案
+/** 三个源都允许浏览器跨域、都不需要 key：
+ *  必应（经 r.jina.ai 中转，能拿到真实结果）/ 中文维基 / DuckDuckGo 即时答案
  */
 async function runWebSearch(query) {
   const keyword = String(query ?? '').trim().slice(0, 200);
-  if (!keyword) return '（搜索关键词为空�?;
+  if (!keyword) return '（搜索关键词为空）';
   const encoded = encodeURIComponent(keyword);
 
   const sogouTask = fetch(`https://r.jina.ai/https://www.sogou.com/web?query=${encoded}`, {
@@ -822,7 +828,7 @@ async function runWebSearch(query) {
   const blocks = [];
   const clean = (text, limit) => text.replace(/\n{3,}/g, '\n\n').trim().slice(0, limit);
 
-  // 搜狗在中文上最靠得住；页面�?Jina 转成纯文本后开头有些导航噪音，给模型一段完整的
+  // 搜狗在中文上最靠得住；页面被 Jina 转成纯文本后开头有些导航噪音，给模型一段完整的
   if (sogou.status === 'fulfilled' && sogou.value && sogou.value.length > 300) {
     blocks.push('【搜狗搜索结果】\n' + clean(sogou.value, 4000));
   }
@@ -835,7 +841,7 @@ async function runWebSearch(query) {
     blocks.push(
       '【维基百科】\n' +
         wiki.value.query.search
-          .map((hit) => `- ${hit.title}�?{stripHtml(hit.snippet)}`)
+          .map((hit) => `- ${hit.title}：${stripHtml(hit.snippet)}`)
           .join('\n'),
     );
   }
@@ -849,14 +855,14 @@ async function runWebSearch(query) {
     if (lines.length) blocks.push('【DuckDuckGo 摘要】\n' + lines.join('\n'));
   }
 
-  if (!blocks.length) return `没有找到�?{keyword}」的相关资料，请直接基于已有知识回答，并说明无法联网核实。`;
+  if (!blocks.length) return `没有找到「${keyword}」的相关资料，请直接基于已有知识回答，并说明无法联网核实。`;
   return `搜索关键词：${keyword}\n\n${blocks.join('\n\n')}`.slice(0, 7000);
 }
 
-/** 实时天气：wttr.in �?JSON 接口，免 key、允许跨�?*/
+/** 实时天气：wttr.in 的 JSON 接口，免 key、允许跨域 */
 async function getWeather(city) {
   const name = String(city ?? '').trim().slice(0, 40);
-  if (!name) return '（没有提供城市名�?;
+  if (!name) return '（没有提供城市名）';
   const res = await fetch(`https://wttr.in/${encodeURIComponent(name)}?format=j1&lang=zh`);
   if (!res.ok) return `查天气失败（${res.status}）`;
   const data = await res.json();
@@ -868,21 +874,21 @@ async function getWeather(city) {
   const today = data.weather?.[0] ?? {};
 
   return [
-    `城市�?{area}${country ? '�? + country + '�? : ''}`,
-    `现在�?{current.temp_C}°C，体�?${current.FeelsLikeC}°C�?{desc}`,
-    `湿度 ${current.humidity}%，风�?${current.windspeedKmph} km/h，气�?${current.pressure} hPa`,
-    `今日气温�?{today.mintempC}~${today.maxtempC}°C`,
+    `城市：${area}${country ? '（' + country + '）' : ''}`,
+    `现在：${current.temp_C}°C，体感 ${current.FeelsLikeC}°C，${desc}`,
+    `湿度 ${current.humidity}%，风速 ${current.windspeedKmph} km/h，气压 ${current.pressure} hPa`,
+    `今日气温：${today.mintempC}~${today.maxtempC}°C`,
   ].join('\n');
 }
 
-/** 读网页：r.jina.ai 把页面转成纯文本，免 key、允许跨�?*/
+/** 读网页：r.jina.ai 把页面转成纯文本，免 key、允许跨域 */
 async function readUrl(url) {
   const target = String(url ?? '').trim();
-  if (!/^https?:\/\//i.test(target)) return '（不是合法的 http/https 链接�?;
+  if (!/^https?:\/\//i.test(target)) return '（不是合法的 http/https 链接）';
   const res = await fetch(`https://r.jina.ai/${target}`, { headers: { 'x-respond-with': 'text' } });
-  if (!res.ok) return `读取失败�?{res.status}）`;
+  if (!res.ok) return `读取失败（${res.status}）`;
   const text = await res.text();
-  return `网页�?{target}\n${text.replace(/\n{3,}/g, '\n\n').slice(0, 5000)}`;
+  return `网页：${target}\n${text.replace(/\n{3,}/g, '\n\n').slice(0, 5000)}`;
 }
 
 function paintLive() {
@@ -890,7 +896,7 @@ function paintLive() {
   live.reasonEl.hidden = !live.reasoning;
   if (live.reasoning) {
     live.reasonText.textContent = live.reasoning;
-    // 边想边显示：思考型模型首字要等几秒，展开让人看到"它在�?
+    // 边想边显示：思考型模型首字要等几秒，展开让人看到"它在动"
     if (state.streaming) live.reasonEl.open = !live.content;
   }
   live.bodyEl.innerHTML =
@@ -911,7 +917,7 @@ async function streamReply(convo, assistant) {
   reasonEl.className = 'reason';
   reasonEl.hidden = true;
   const reasonSummary = document.createElement('summary');
-  reasonSummary.textContent = '思考过�?;
+  reasonSummary.textContent = '思考过程';
   const reasonText = document.createElement('div');
   reasonEl.append(reasonSummary, reasonText);
   const bodyEl = document.createElement('div');
@@ -931,7 +937,7 @@ async function streamReply(convo, assistant) {
   const apiMessages = buildApiMessages(convo.messages.slice(0, -1));
   const hasImages = apiMessages.some((m) => Array.isArray(m.content));
   const model = hasImages && !MODELS[state.model]?.vision ? 'deepseek-flash' : state.model;
-  if (hasImages && !MODELS[state.model]?.vision) toast('图片要用视觉模型，本次自动切到「快速�?);
+  if (hasImages && !MODELS[state.model]?.vision) toast('图片要用视觉模型，本次自动切到「快速」');
 
   let failure = null;
   let dropPlaceholder = false;
@@ -968,14 +974,15 @@ async function streamReply(convo, assistant) {
     // 联网：先让模型决定要不要搜，再带着搜索结果回答
     if (state.webSearch && state.apiKey) {
       noteEl.hidden = false;
-      noteEl.textContent = '正在判断要不要联网�?;
+      noteEl.textContent = '正在判断要不要联网…';
 
       let planMessage = null;
       try {
         const plan = await callOnce(apiMessages, { tools: TOOLS, tool_choice: 'auto' }, controller.signal, model);
         planMessage = plan?.choices?.[0]?.message ?? null;
       } catch {
-        planMessage = null; // 规划失败就退化成直接�?      }
+        planMessage = null; // 规划失败就退化成直接搜
+      }
 
       const results = [];
       const notes = [];
@@ -993,35 +1000,36 @@ async function streamReply(convo, assistant) {
           if (name === 'web_search') {
             const q = String(args.query ?? '').trim().slice(0, 100);
             if (!q) continue;
-            noteEl.textContent = `正在搜索�?{q}`;
+            noteEl.textContent = `正在搜索：${q}`;
             results.push(await runWebSearch(q));
-            notes.push(`搜索�?{q}」`);
+            notes.push(`搜索「${q}」`);
           } else if (name === 'get_weather') {
             const city = String(args.city ?? '').trim().slice(0, 40);
             if (!city) continue;
             noteEl.textContent = `正在查天气：${city}`;
             results.push(await getWeather(city));
-            notes.push(`天气�?{city}」`);
+            notes.push(`天气「${city}」`);
           } else if (name === 'read_url') {
             const url = String(args.url ?? '').trim();
             if (!/^https?:\/\//i.test(url)) continue;
-            noteEl.textContent = '正在读取网页�?;
+            noteEl.textContent = '正在读取网页…';
             results.push(await readUrl(url));
             notes.push('读取网页');
           }
         } catch (error) {
-          results.push(`工具 ${name} 执行失败�?{error?.message ?? '未知错误'}`);
+          results.push(`工具 ${name} 执行失败：${error?.message ?? '未知错误'}`);
         }
       }
 
-      // 模型既没调工具也没直接回答：拿用户最后一句兜底搜一�?      if (!results.length && !planMessage?.content) {
+      // 模型既没调工具也没直接回答：拿用户最后一句兜底搜一次
+      if (!results.length && !planMessage?.content) {
         const last = apiMessages[apiMessages.length - 1];
         const fallback = typeof last?.content === 'string' ? last.content.slice(0, 100) : '';
         if (fallback) {
-          noteEl.textContent = `正在搜索�?{fallback}`;
+          noteEl.textContent = `正在搜索：${fallback}`;
           try {
             results.push(await runWebSearch(fallback));
-            notes.push(`搜索�?{fallback}」`);
+            notes.push(`搜索「${fallback}」`);
           } catch {
             /* 搜不到就算了，让模型自己回答 */
           }
@@ -1031,8 +1039,9 @@ async function streamReply(convo, assistant) {
       if (results.length) {
         noteEl.hidden = true;
         assistant.searchQuery = notes.join(' · ') || '联网';
-        // 这套接口不接�?tool 消息回传（试过四种格式都 400），
-        // 所以把工具结果作为 system 资料注入，稳定且不损失效果�?        finalMessages = [
+        // 这套接口不接受 tool 消息回传（试过四种格式都 400），
+        // 所以把工具结果作为 system 资料注入，稳定且不损失效果。
+        finalMessages = [
           {
             role: 'system',
             content:
@@ -1044,7 +1053,8 @@ async function streamReply(convo, assistant) {
       } else {
         noteEl.hidden = true;
         if (planMessage?.content) {
-          // 模型觉得不用联网，直接用这次的回答，省一次请�?          assistant.content = planMessage.content;
+          // 模型觉得不用联网，直接用这次的回答，省一次请求
+          assistant.content = planMessage.content;
           state.live.content = planMessage.content;
           paintLive();
           return;
@@ -1053,7 +1063,7 @@ async function streamReply(convo, assistant) {
     }
 
     if (state.apiKey) {
-      // 直连：浏览器 �?DeepSeek，key 不出这台手机
+      // 直连：浏览器 → DeepSeek，key 不出这台手机
       const response = await fetch(DEEPSEEK_URL, {
         method: 'POST',
         headers: {
@@ -1068,7 +1078,7 @@ async function streamReply(convo, assistant) {
         state.apiKey = '';
         save();
         dropPlaceholder = true;
-        openGate('API Key 无效，可能已被删除或重置�?, 'key');
+        openGate('API Key 无效，可能已被删除或重置。', 'key');
         return;
       }
 
@@ -1079,7 +1089,8 @@ async function streamReply(convo, assistant) {
 
       await readDeepSeek(response, handleEvent);
     } else {
-      // 服务器：�?/api/chat 转发，口令鉴�?      const response = await fetch('/api/chat', {
+      // 服务器：由 /api/chat 转发，口令鉴权
+      const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-passcode': state.passcode },
         body: JSON.stringify({ model, messages: finalMessages }),
@@ -1090,7 +1101,7 @@ async function streamReply(convo, assistant) {
         state.passcode = '';
         save();
         dropPlaceholder = true;
-        openGate('口令不对，再试一次�?, 'pass');
+        openGate('口令不对，再试一次。', 'pass');
         return;
       }
 
@@ -1099,13 +1110,13 @@ async function streamReply(convo, assistant) {
         state.passcode = '';
         save();
         dropPlaceholder = true;
-        openGate('这个地址没有服务器，改成�?API Key 就能直接对话�?, 'key');
+        openGate('这个地址没有服务器，改成填 API Key 就能直接对话。', 'key');
         return;
       }
 
       if (!response.ok) {
         const detail = await response.json().catch(() => null);
-        throw new Error(detail?.error || `请求失败�?{response.status}）`);
+        throw new Error(detail?.error || `请求失败（${response.status}）`);
       }
 
       await readSSE(response, handleEvent);
@@ -1268,13 +1279,13 @@ async function addImages(files) {
   for (const file of files) {
     const count = state.attachments.filter((item) => item.kind === 'image').length;
     if (count >= MAX_IMAGES) {
-      toast(`最�?${MAX_IMAGES} 张图片`);
+      toast(`最多 ${MAX_IMAGES} 张图片`);
       break;
     }
     try {
       state.attachments.push(await readImageFile(file));
     } catch (error) {
-      toast(`读不了这张图�?{file.name || '未知文件'}`);
+      toast(`读不了这张图：${file.name || '未知文件'}`);
     }
   }
   renderAttachStrip();
@@ -1285,7 +1296,7 @@ async function addFiles(files) {
   for (const file of files) {
     const count = state.attachments.filter((item) => item.kind === 'file').length;
     if (count >= MAX_FILES) {
-      toast(`最�?${MAX_FILES} 个文件`);
+      toast(`最多 ${MAX_FILES} 个文件`);
       break;
     }
     if (file.size > 400 * 1024) {
@@ -1301,7 +1312,7 @@ async function addFiles(files) {
         size: file.size,
       });
     } catch {
-      toast(`读不�?${file.name}`);
+      toast(`读不了 ${file.name}`);
     }
   }
   renderAttachStrip();
@@ -1322,7 +1333,7 @@ function autosize() {
 
 el.input.addEventListener('input', autosize);
 
-/* 附件按钮与菜�?*/
+/* 附件按钮与菜单 */
 el.attachBtn.addEventListener('click', (event) => {
   event.stopPropagation();
   el.attachMenu.hidden = !el.attachMenu.hidden;
@@ -1352,16 +1363,17 @@ el.pickFile.addEventListener('change', async () => {
   el.pickFile.value = '';
 });
 
-/* 联网开�?*/
+/* 联网开关 */
 el.webSearch.addEventListener('change', () => {
   state.webSearch = el.webSearch.checked;
   save();
-  toast(state.webSearch ? '联网搜索已开�? : '联网搜索已关�?);
+  toast(state.webSearch ? '联网搜索已开启' : '联网搜索已关闭');
 });
 
 el.input.addEventListener('keydown', (event) => {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
-  if (window.matchMedia('(pointer: coarse)').matches) return; // 手机交给键盘的“发送�?  event.preventDefault();
+  if (window.matchMedia('(pointer: coarse)').matches) return; // 手机交给键盘的“发送”
+  event.preventDefault();
   send(el.input.value);
 });
 
@@ -1404,7 +1416,7 @@ el.modelSeg.addEventListener('click', (event) => {
   save();
   renderDrawer();
   el.modelLabel.textContent = modelLabel(state.model);
-  toast(`已切换到�?{modelLabel(state.model)}」`);
+  toast(`已切换到「${modelLabel(state.model)}」`);
 });
 
 el.settings.addEventListener('click', () => {
@@ -1414,7 +1426,7 @@ el.settings.addEventListener('click', () => {
 
 el.clearAll.addEventListener('click', () => {
   if (!state.convos.length) return;
-  if (!confirm('清空全部对话？此操作不可撤销�?)) return;
+  if (!confirm('清空全部对话？此操作不可撤销。')) return;
   state.convos = [];
   state.activeId = null;
   save();
@@ -1438,7 +1450,7 @@ el.gateForm.addEventListener('submit', (event) => {
   }
   save();
   closeGate();
-  toast(state.authMode === 'key' ? '已保�?API Key' : '已保存口�?);
+  toast(state.authMode === 'key' ? '已保存 API Key' : '已保存口令');
 });
 
 /* ---------------- delegated clicks ---------------- */
@@ -1462,7 +1474,7 @@ async function copyText(text, button) {
   try {
     await navigator.clipboard.writeText(text);
     const original = button.textContent;
-    button.textContent = '已复�?;
+    button.textContent = '已复制';
     setTimeout(() => {
       button.textContent = original;
     }, 1400);
