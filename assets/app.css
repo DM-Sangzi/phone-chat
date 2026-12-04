@@ -913,6 +913,18 @@ textarea {
   text-align: center;
 }
 
+#sync-form input + input {
+  margin-top: 8px;
+}
+
+.sync-status {
+  margin: 10px 0 0 !important;
+  min-height: 1em;
+  font-size: 12.5px !important;
+  color: var(--muted) !important;
+  text-align: center;
+}
+
 .gate-switch button {
   padding: 6px 8px;
   color: var(--accent);
