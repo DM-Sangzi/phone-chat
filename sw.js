@@ -1,7 +1,5 @@
-/* 只做一件事：让主屏图标离线也能打开外壳。
- * 网络优先，接口请求完全不缓存（/api/ 直接放行）。
- */
-const CACHE = 'phone-chat-v3';
+/* 只做一件事：让主屏图标离线也能打开外壳�? * 网络优先，接口请求完全不缓存�?api/ 直接放行）�? */
+const CACHE = 'phone-chat-v4';
 const SHELL = [
   './',
   './index.html',
