@@ -1,5 +1,9 @@
-/* 只做一件事：让主屏图标离线也能打开外壳�? * 网络优先，接口请求完全不缓存�?api/ 直接放行）�? */
-const CACHE = 'phone-chat-v4';
+/* 目标：第二次打开秒开。
+ * - 页面导航（HTML）：网络优先，拿到最新版本，断网时退回缓存
+ * - 静态资源（JS/CSS/图标）：缓存优先 + 后台更新，不再每次跨境重拉
+ * - 接口请求（/api/）完全放行，绝不缓存
+ */
+const CACHE = 'phone-chat-v5';
 const SHELL = [
   './',
   './index.html',
@@ -28,18 +32,51 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  const url = new URL(event.request.url);
-  if (event.request.method !== 'GET') return;
+  const request = event.request;
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
 
+  const isNavigation =
+    request.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('index.html');
+
+  if (isNavigation) {
+    // 页面：拿新的，顺便存一份兜底
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
+          return response;
+        })
+        .catch(() => caches.match(request).then((hit) => hit || caches.match('./index.html'))),
+    );
+    return;
+  }
+
+  // 静态资源：先给缓存，同时后台更新
   event.respondWith(
-    fetch(event.request)
-      .then((response) => {
-        const copy = response.clone();
-        caches.open(CACHE).then((cache) => cache.put(event.request, copy)).catch(() => {});
-        return response;
-      })
-      .catch(() => caches.match(event.request).then((hit) => hit || caches.match('./index.html'))),
+    caches.match(request).then((hit) => {
+      if (hit) {
+        fetch(request)
+          .then((response) => {
+            if (response.ok) {
+              caches.open(CACHE).then((cache) => cache.put(request, response.clone())).catch(() => {});
+            }
+          })
+          .catch(() => {});
+        return hit;
+      }
+      return fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            caches.open(CACHE).then((cache) => cache.put(request, response.clone())).catch(() => {});
+          }
+          return response;
+        })
+        .catch(() => caches.match('./index.html'));
+    }),
   );
 });
