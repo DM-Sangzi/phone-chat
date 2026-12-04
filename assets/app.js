@@ -8,10 +8,11 @@
 const STORE_KEY = 'dsh-phone-chat/v1';
 const DEEPSEEK_URL = 'https://api.deepseek.com/chat/completions';
 const MODELS = {
-  'deepseek-flash': { label: '快速', vision: true },
-  'deepseek-v4-pro': { label: '深度思考', vision: false },
+  'deepseek-flash': { label: 'V4.1 Flash', vision: true },
+  'deepseek-v4-pro': { label: 'V4 Pro', vision: false },
 };
 const LEGACY_MODELS = { 'deepseek-chat': 'deepseek-flash', 'deepseek-reasoner': 'deepseek-v4-pro' };
+const BUILD = '2026-12-04 附件版';
 const SUGGESTIONS_FALLBACK = '新对话';
 const MAX_IMAGES = 4;
 const MAX_FILES = 4;
@@ -175,6 +176,7 @@ const el = {
   clearAll: $('btn-clear-all'),
   settings: $('btn-settings'),
   usageTotal: $('usage-total'),
+  buildTag: $('build-tag'),
   title: $('conv-title'),
   modelLabel: $('model-label'),
   gate: $('gate'),
@@ -800,6 +802,12 @@ async function runWebSearch(query) {
   if (!keyword) return '（搜索关键词为空）';
   const encoded = encodeURIComponent(keyword);
 
+  const sogouTask = fetch(`https://r.jina.ai/https://www.sogou.com/web?query=${encoded}`, {
+    headers: { 'x-respond-with': 'text' },
+  })
+    .then((res) => (res.ok ? res.text() : ''))
+    .catch(() => '');
+
   const bingTask = fetch(`https://r.jina.ai/https://www.bing.com/search?q=${encoded}`, {
     headers: { 'x-respond-with': 'text' },
   })
@@ -816,12 +824,17 @@ async function runWebSearch(query) {
     .then((res) => res.json())
     .catch(() => null);
 
-  const [bing, wiki, ddg] = await Promise.allSettled([bingTask, wikiTask, ddgTask]);
+  const [sogou, bing, wiki, ddg] = await Promise.allSettled([sogouTask, bingTask, wikiTask, ddgTask]);
   const blocks = [];
+  const clean = (text, limit) => text.replace(/\n{3,}/g, '\n\n').trim().slice(0, limit);
 
-  if (bing.status === 'fulfilled' && bing.value) {
-    // Jina 会把整页转成纯文本，开头是导航噪音，取一段给模型足够
-    blocks.push('【必应搜索结果】\n' + bing.value.replace(/\n{3,}/g, '\n\n').slice(0, 4000));
+  // 搜狗在中文上最靠得住；页面被 Jina 转成纯文本后开头有些导航噪音，给模型一段完整的
+  if (sogou.status === 'fulfilled' && sogou.value && sogou.value.length > 300) {
+    blocks.push('【搜狗搜索结果】\n' + clean(sogou.value, 4000));
+  }
+
+  if (bing.status === 'fulfilled' && bing.value && bing.value.length > 300) {
+    blocks.push('【必应搜索结果】\n' + clean(bing.value, 2500));
   }
 
   if (wiki.status === 'fulfilled' && wiki.value?.query?.search?.length) {
@@ -1476,6 +1489,7 @@ el.empty.addEventListener('click', (event) => {
 function boot() {
   load();
   el.webSearch.checked = state.webSearch;
+  el.buildTag.textContent = `版本 ${BUILD}`;
   renderThread();
   renderDrawer();
   renderAttachStrip();
