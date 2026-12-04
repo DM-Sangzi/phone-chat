@@ -1622,21 +1622,29 @@ async function syncNow(manual = false) {
   setSyncStatus('同步中…');
   try {
     const remote = await fetchRemote();
-    const merged = mergeConvos(remote.conversations, serializeConvos());
-    await pushRemote(merged, remote.sha);
+    const merged = mergeConvos(remote.conversations, state.convos);
+    // 用「id + 更新时间」判断有没有真变化，避免每次同步都产生一个提交
+    const sig = (list) => list.map((convo) => `${convo.id}@${convo.updatedAt ?? 0}`).sort().join('|');
+    const remoteChanged = sig(merged) !== sig(remote.conversations);
+    const localChanged = sig(merged) !== sig(state.convos);
 
-    state.convos = merged;
-    if (!state.convos.some((convo) => convo.id === state.activeId)) {
-      state.activeId = state.convos[0]?.id ?? null;
+    if (remoteChanged) await pushRemote(merged, remote.sha);
+    if (localChanged) {
+      state.convos = merged;
+      if (!state.convos.some((convo) => convo.id === state.activeId)) {
+        state.activeId = state.convos[0]?.id ?? null;
+      }
+      save();
+      renderThread();
     }
+
     state.sync.lastSync = Date.now();
     save();
-    renderThread();
     renderDrawer();
     setSyncStatus(
       `已同步 · ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`,
     );
-    if (manual) toast('同步完成');
+    if (manual) toast(remoteChanged || localChanged ? '同步完成' : '已是最新');
   } catch (error) {
     setSyncStatus(`同步失败：${error?.message ?? '未知错误'}`);
     if (manual) toast('同步失败');
