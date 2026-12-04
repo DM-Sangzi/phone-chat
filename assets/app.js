@@ -12,11 +12,12 @@ const MODELS = {
   'deepseek-v4-pro': { label: 'V4 Pro', vision: false },
 };
 const LEGACY_MODELS = { 'deepseek-chat': 'deepseek-flash', 'deepseek-reasoner': 'deepseek-v4-pro' };
-const BUILD = '2026-12-04 缓存版';
+const BUILD = '2026-12-04 同步版';
 const SUGGESTIONS_FALLBACK = '新对话';
 const MAX_IMAGES = 4;
 const MAX_FILES = 4;
 const MAX_FILE_CHARS = 120000;
+const SYNC_PATH = 'sync/conversations.json';
 
 const TOOLS = [
   {
@@ -67,6 +68,7 @@ const state = {
   passcode: '',
   authMode: 'key',
   webSearch: false,
+  sync: { repo: '', token: '', lastSync: 0 },
   attachments: [],
   streaming: false,
   controller: null,
@@ -93,6 +95,13 @@ function load() {
       if (MODELS[migrated]) state.model = migrated;
     }
     if (typeof data.webSearch === 'boolean') state.webSearch = data.webSearch;
+    if (data.sync && typeof data.sync === 'object') {
+      state.sync = {
+        repo: typeof data.sync.repo === 'string' ? data.sync.repo : '',
+        token: typeof data.sync.token === 'string' ? data.sync.token : '',
+        lastSync: typeof data.sync.lastSync === 'number' ? data.sync.lastSync : 0,
+      };
+    }
     if (typeof data.apiKey === 'string') state.apiKey = data.apiKey;
     if (typeof data.passcode === 'string') state.passcode = data.passcode;
     if (data.authMode === 'key' || data.authMode === 'pass') state.authMode = data.authMode;
@@ -143,6 +152,7 @@ function save() {
         passcode: state.passcode,
         authMode: state.authMode,
         webSearch: state.webSearch,
+        sync: state.sync,
       }),
     );
   } catch {
@@ -175,6 +185,14 @@ const el = {
   modelSeg: $('model-seg'),
   clearAll: $('btn-clear-all'),
   settings: $('btn-settings'),
+  syncBtn: $('btn-sync'),
+  syncGate: $('sync-gate'),
+  syncForm: $('sync-form'),
+  syncRepo: $('sync-repo'),
+  syncToken: $('sync-token'),
+  syncError: $('sync-error'),
+  syncStatus: $('sync-status'),
+  syncClose: $('sync-close'),
   usageTotal: $('usage-total'),
   buildTag: $('build-tag'),
   title: $('conv-title'),
@@ -596,6 +614,7 @@ function renderDrawer() {
     0,
   );
   el.usageTotal.textContent = total ? `本机累计 ${total.toLocaleString('zh-CN')} tokens` : '本机还没有 token 用量';
+  updateSyncButton();
 }
 
 /* ---------------- gate ---------------- */
@@ -1142,6 +1161,7 @@ async function streamReply(convo, assistant) {
     renderThread();
     renderDrawer();
     updateSendButton();
+    if (syncReady()) syncNow();
   }
 }
 
@@ -1488,6 +1508,202 @@ el.empty.addEventListener('click', (event) => {
   if (chip) send(chip.dataset.prompt);
 });
 
+/* ---------------- 云同步（用 GitHub 私有仓库当存储） ---------------- */
+
+function toBase64(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function fromBase64(value) {
+  const binary = atob(String(value).replace(/\s+/g, ''));
+  return new TextDecoder().decode(Uint8Array.from(binary, (ch) => ch.charCodeAt(0)));
+}
+
+function syncReady() {
+  return Boolean(state.sync.repo && state.sync.token);
+}
+
+async function ghRequest(path, init = {}) {
+  return fetch(`https://api.github.com/repos/${state.sync.repo}${path}`, {
+    ...init,
+    headers: {
+      authorization: `Bearer ${state.sync.token}`,
+      accept: 'application/vnd.github+json',
+      'x-github-api-version': '2022-11-28',
+      ...(init.body ? { 'content-type': 'application/json' } : {}),
+    },
+    cache: 'no-store',
+  });
+}
+
+async function fetchRemote() {
+  const res = await ghRequest(`/contents/${SYNC_PATH}`);
+  if (res.status === 404) return { conversations: [], sha: null };
+  if (res.status === 401 || res.status === 403) throw new Error('token 无效或没有该仓库权限');
+  if (!res.ok) throw new Error(`读取失败（${res.status}）`);
+  const data = await res.json();
+  let parsed;
+  try {
+    parsed = JSON.parse(fromBase64(data.content));
+  } catch {
+    throw new Error('云端文件格式不对');
+  }
+  return { conversations: Array.isArray(parsed?.conversations) ? parsed.conversations : [], sha: data.sha };
+}
+
+// 同步只带文字：图片和文件原文留在各自设备上，云端只留名字
+function stripMediaForSync(conversations) {
+  return conversations.map((convo) => ({
+    ...convo,
+    messages: (convo.messages ?? []).map((message) => {
+      const out = { role: message.role, content: message.content ?? '' };
+      if (message.reasoning) out.reasoning = message.reasoning;
+      if (message.usage) out.usage = message.usage;
+      if (message.searchQuery) out.searchQuery = message.searchQuery;
+      if (message.images?.length) out.images = message.images.map((img) => ({ name: img.name, dropped: true }));
+      if (message.files?.length) out.files = message.files.map((file) => ({ name: file.name, dropped: true }));
+      return out;
+    }),
+  }));
+}
+
+async function pushRemote(conversations, sha) {
+  // GitHub 的 contents 接口对超过 1MB 的文件不返回正文，所以主动压到 900KB 以内
+  let list = stripMediaForSync(conversations);
+  const encode = (items) =>
+    JSON.stringify({ version: 1, updatedAt: Date.now(), conversations: items });
+  while (list.length > 1 && encode(list).length > 900_000) {
+    list = list.slice(0, Math.max(1, Math.floor(list.length * 0.8)));
+  }
+
+  const res = await ghRequest(`/contents/${SYNC_PATH}`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      message: `sync ${new Date().toISOString().slice(0, 16)}`,
+      content: toBase64(encode(list)),
+      ...(sha ? { sha } : {}),
+    }),
+  });
+  if (res.status === 409) throw new Error('云端刚被另一台设备改过，再点一次同步');
+  if (!res.ok) throw new Error(`上传失败（${res.status}）`);
+  return res.json();
+}
+
+// 同一条对话取 updatedAt 更新的那份；本地与云端取并集
+function mergeConvos(remoteList, localList) {
+  const map = new Map();
+  for (const convo of [...remoteList, ...localList]) {
+    if (!convo?.id) continue;
+    const prev = map.get(convo.id);
+    if (!prev || (convo.updatedAt ?? 0) > (prev.updatedAt ?? 0)) map.set(convo.id, convo);
+  }
+  return [...map.values()].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, 60);
+}
+
+let syncing = false;
+
+function setSyncStatus(text) {
+  if (el.syncStatus) el.syncStatus.textContent = text;
+}
+
+async function syncNow(manual = false) {
+  if (!syncReady()) {
+    if (manual) openSyncGate();
+    return;
+  }
+  if (syncing || state.streaming) return;
+
+  syncing = true;
+  setSyncStatus('同步中…');
+  try {
+    const remote = await fetchRemote();
+    const merged = mergeConvos(remote.conversations, serializeConvos());
+    await pushRemote(merged, remote.sha);
+
+    state.convos = merged;
+    if (!state.convos.some((convo) => convo.id === state.activeId)) {
+      state.activeId = state.convos[0]?.id ?? null;
+    }
+    state.sync.lastSync = Date.now();
+    save();
+    renderThread();
+    renderDrawer();
+    setSyncStatus(
+      `已同步 · ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`,
+    );
+    if (manual) toast('同步完成');
+  } catch (error) {
+    setSyncStatus(`同步失败：${error?.message ?? '未知错误'}`);
+    if (manual) toast('同步失败');
+  } finally {
+    syncing = false;
+    updateSyncButton();
+  }
+}
+
+function updateSyncButton() {
+  el.syncBtn.textContent = syncReady()
+    ? `云同步（已开启 · ${state.sync.lastSync ? relTime(state.sync.lastSync) : '还没同步过'}）`
+    : '云同步（未开启）';
+}
+
+function openSyncGate() {
+  el.syncRepo.value = state.sync.repo;
+  el.syncToken.value = state.sync.token;
+  el.syncError.hidden = true;
+  setSyncStatus(state.sync.lastSync ? `上次同步：${relTime(state.sync.lastSync)}` : '');
+  el.syncGate.hidden = false;
+  setTimeout(() => el.syncRepo.focus(), 60);
+}
+
+function closeSyncGate() {
+  el.syncGate.hidden = true;
+}
+
+el.syncBtn.addEventListener('click', () => {
+  closeDrawer();
+  openSyncGate();
+});
+
+el.syncClose.addEventListener('click', closeSyncGate);
+
+el.syncForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const repo = el.syncRepo.value.trim();
+  const token = el.syncToken.value.trim();
+
+  if (!/^[^/\s]+\/[^/\s]+$/.test(repo)) {
+    el.syncError.hidden = false;
+    el.syncError.textContent = '仓库要写成「用户名/仓库名」的形式';
+    return;
+  }
+  if (!token) {
+    el.syncError.hidden = false;
+    el.syncError.textContent = '还差一个 token';
+    return;
+  }
+
+  state.sync = { ...state.sync, repo, token };
+  save();
+  el.syncError.hidden = true;
+  closeSyncGate();
+  updateSyncButton();
+  syncNow(true);
+});
+
+// 回到前台时补一次（至少间隔 30 秒，避免频繁请求）
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (!syncReady()) return;
+  if (Date.now() - state.sync.lastSync < 30000) return;
+  syncNow();
+});
+
 /* ---------------- boot ---------------- */
 
 function boot() {
@@ -1499,6 +1715,9 @@ function boot() {
   renderAttachStrip();
   autosize();
   updateSendButton();
+  updateSyncButton();
+
+  if (syncReady()) setTimeout(() => syncNow(), 1500);
 
   if (!state.apiKey && !state.passcode) openGate();
 
