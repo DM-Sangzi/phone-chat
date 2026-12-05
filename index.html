@@ -142,6 +142,7 @@
           <button type="button" data-model="deepseek-flash">V4.1 Flash</button>
           <button type="button" data-model="deepseek-v4-pro">V4 Pro</button>
         </div>
+        <button class="text-btn" id="btn-remote" type="button">远程搜索（未开启）</button>
         <button class="text-btn" id="btn-sync" type="button">云同步（未开启）</button>
         <button class="text-btn" id="btn-settings" type="button">连接设置（API Key / 口令）</button>
         <button class="text-btn danger" id="btn-clear-all" type="button">清空全部对话</button>
@@ -173,6 +174,23 @@
     </div>
 
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+    <div class="gate" id="remote-gate" hidden>
+      <form class="gate-card" id="remote-form">
+        <h2>远程搜索</h2>
+        <p>
+          在电脑上跑 <code>tools\start-search.ps1</code>，它会给出一个
+          <strong>https 地址</strong>和口令。填进来之后，联网搜索会走你自己的电脑（能用谷歌/必应），
+          比浏览器里那套免费源强得多。
+        </p>
+        <input id="remote-url" placeholder="https://xxxx.trycloudflare.com" spellcheck="false" />
+        <input id="remote-token" type="password" placeholder="口令" spellcheck="false" autocomplete="off" />
+        <p class="gate-error" id="remote-error" hidden></p>
+        <p class="sync-status" id="remote-status"></p>
+        <button type="submit" class="primary-btn" id="remote-save">保存并测试</button>
+        <button type="button" class="text-btn" id="remote-close">关闭</button>
+      </form>
+    </div>
 
     <div class="gate" id="sync-gate" hidden>
       <form class="gate-card" id="sync-form">
