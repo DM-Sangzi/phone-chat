@@ -12,7 +12,7 @@ const MODELS = {
   'deepseek-v4-pro': { label: 'V4 Pro', vision: false },
 };
 const LEGACY_MODELS = { 'deepseek-chat': 'deepseek-flash', 'deepseek-reasoner': 'deepseek-v4-pro' };
-const BUILD = '2026-12-05 浏览器自检';
+const BUILD = '2026-12-05 口令自检';
 const SUGGESTIONS_FALLBACK = '新对话';
 const MAX_IMAGES = 4;
 const MAX_FILES = 4;
@@ -1757,6 +1757,21 @@ async function openBrowser(initial) {
   } catch (error) {
     el.browserHint.textContent = `连不上电脑（${error?.message ?? '超时'}）。检查电脑上的 start-search.ps1 是否还在运行。`;
     return;
+  }
+
+  // 再验一次口令，避免打开后只看到 {"error":"口令不对"}
+  try {
+    const res = await fetch(`${base}/auth?k=${encodeURIComponent(state.remote.token)}`, {
+      signal: AbortSignal.timeout(8000),
+      cache: 'no-store',
+    });
+    if (res.status === 401) {
+      el.browserHint.textContent = '口令不对。重新填一次「远程搜索」里的口令。';
+      setTimeout(openRemoteGate, 1200);
+      return;
+    }
+  } catch {
+    /* /auth 探测失败不阻塞，继续用旧行为 */
   }
 
   loadInBrowser(initial || 'https://www.bing.com/');
