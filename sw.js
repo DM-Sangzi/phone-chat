@@ -3,7 +3,7 @@
  * - 静态资源（JS/CSS/图标）：缓存优先 + 后台更新，不再每次跨境重拉
  * - 接口请求（/api/）完全放行，绝不缓存
  */
-const CACHE = 'phone-chat-v11';
+const CACHE = 'phone-chat-v12';
 const SHELL = [
   './',
   './index.html',
