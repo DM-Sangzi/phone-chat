@@ -12,7 +12,7 @@ const MODELS = {
   'deepseek-v4-pro': { label: 'V4 Pro', vision: false },
 };
 const LEGACY_MODELS = { 'deepseek-chat': 'deepseek-flash', 'deepseek-reasoner': 'deepseek-v4-pro' };
-const BUILD = '2026-12-04 同步版';
+const BUILD = '2026-12-05 诊断版';
 const SUGGESTIONS_FALLBACK = '新对话';
 const MAX_IMAGES = 4;
 const MAX_FILES = 4;
@@ -515,6 +515,13 @@ function messageNode(message) {
     error.className = 'msg-error';
     error.textContent = message.error;
     wrap.appendChild(error);
+
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'chip-btn retry-btn';
+    retry.textContent = '重试';
+    retry.addEventListener('click', () => retryReply());
+    wrap.appendChild(retry);
   }
 
   if (message.content) {
@@ -760,6 +767,15 @@ function describeError(status, detail) {
   if (status === 429) return '请求太频繁，缓一下再试';
   if (status >= 500) return '模型服务暂时不可用，稍后重试';
   return message || `请求失败（${status}）`;
+}
+
+// fetch 抛错时浏览器给的文案各不相同，统一翻译成能指导动作的话
+function describeNetworkError(error) {
+  const text = String(error?.message ?? '');
+  if (/failed to fetch|load failed|networkerror|network error|err_/i.test(text)) {
+    return '连不上 DeepSeek 服务器。可能是网络被拦、正在切换网络，或开了代理。换个 Wi-Fi/5G 再试，或点「重试」。';
+  }
+  return text || '网络异常，请重试';
 }
 
 /* ---------------- 附件与搜索 ---------------- */
@@ -1144,7 +1160,7 @@ async function streamReply(convo, assistant) {
     state.live.content = assistant.content;
     state.live.reasoning = assistant.reasoning = state.live.reasoning;
   } catch (error) {
-    if (error?.name !== 'AbortError') failure = error?.message || '网络异常，请重试';
+    if (error?.name !== 'AbortError') failure = describeNetworkError(error);
   } finally {
     state.streaming = false;
     state.controller = null;
@@ -1341,6 +1357,20 @@ async function addFiles(files) {
 
 function stop() {
   state.controller?.abort();
+}
+
+// 失败后重试：丢掉失败的占位，用同一段对话再发一次
+function retryReply() {
+  const convo = activeConvo();
+  if (!convo || state.streaming) return;
+  const last = convo.messages[convo.messages.length - 1];
+  if (!last || last.role !== 'assistant') return;
+
+  convo.messages.pop();
+  const assistant = { role: 'assistant', content: '', reasoning: '', error: null };
+  convo.messages.push(assistant);
+  renderThread();
+  streamReply(convo, assistant);
 }
 
 /* ---------------- composer ---------------- */
