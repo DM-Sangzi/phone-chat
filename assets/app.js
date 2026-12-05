@@ -12,7 +12,7 @@ const MODELS = {
   'deepseek-v4-pro': { label: 'V4 Pro', vision: false },
 };
 const LEGACY_MODELS = { 'deepseek-chat': 'deepseek-flash', 'deepseek-reasoner': 'deepseek-v4-pro' };
-const BUILD = '2026-12-05 远程浏览器';
+const BUILD = '2026-12-05 浏览器自检';
 const SUGGESTIONS_FALLBACK = '新对话';
 const MAX_IMAGES = 4;
 const MAX_FILES = 4;
@@ -199,6 +199,7 @@ const el = {
   browser: $('browser'),
   browserUrl: $('browser-url'),
   browserGo: $('browser-go'),
+  browserReload: $('browser-reload'),
   browserClose: $('browser-close'),
   browserFrame: $('browser-frame'),
   browserHint: $('browser-hint'),
@@ -1737,13 +1738,27 @@ function loadInBrowser(target) {
   el.browserFrame.src = `${base}/browse?url=${encodeURIComponent(target)}&k=${encodeURIComponent(state.remote.token)}`;
 }
 
-function openBrowser(initial) {
+async function openBrowser(initial) {
   if (!remoteReady()) {
     openRemoteGate();
     toast('浏览器要用电脑当出口，先把远程搜索配好');
     return;
   }
+
   el.browser.hidden = false;
+  el.browserHint.hidden = false;
+  el.browserHint.textContent = '正在连接电脑…';
+
+  // 先探一下电脑端在不在，别让 WebView 直接甩一个"无法打开网页"
+  const base = state.remote.url.replace(/\/+$/, '');
+  try {
+    const res = await fetch(`${base}/health`, { signal: AbortSignal.timeout(8000), cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  } catch (error) {
+    el.browserHint.textContent = `连不上电脑（${error?.message ?? '超时'}）。检查电脑上的 start-search.ps1 是否还在运行。`;
+    return;
+  }
+
   loadInBrowser(initial || 'https://www.bing.com/');
 }
 
@@ -1758,6 +1773,11 @@ el.browserClose.addEventListener('click', () => {
 });
 
 el.browserGo.addEventListener('click', () => {
+  const target = browserTarget(el.browserUrl.value);
+  if (target) loadInBrowser(target);
+});
+
+el.browserReload.addEventListener('click', () => {
   const target = browserTarget(el.browserUrl.value);
   if (target) loadInBrowser(target);
 });
