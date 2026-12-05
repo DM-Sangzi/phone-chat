@@ -274,6 +274,11 @@ textarea {
   font-size: 12px;
 }
 
+.retry-btn {
+  align-self: flex-start;
+  margin-top: 8px;
+}
+
 .chip-btn:active {
   background: var(--bg-soft);
 }
