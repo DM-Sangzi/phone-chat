@@ -142,6 +142,7 @@
           <button type="button" data-model="deepseek-flash">V4.1 Flash</button>
           <button type="button" data-model="deepseek-v4-pro">V4 Pro</button>
         </div>
+        <button class="text-btn" id="btn-browser" type="button">浏览器（走电脑的网络）</button>
         <button class="text-btn" id="btn-remote" type="button">远程搜索（未开启）</button>
         <button class="text-btn" id="btn-sync" type="button">云同步（未开启）</button>
         <button class="text-btn" id="btn-settings" type="button">连接设置（API Key / 口令）</button>
@@ -171,6 +172,20 @@
         <p class="gate-error" id="gate-error" hidden></p>
         <button type="submit" class="primary-btn" id="gate-submit">保存并开始</button>
       </form>
+    </div>
+
+    <div class="browser" id="browser" hidden>
+      <div class="browser-bar">
+        <button class="icon-btn" id="browser-close" type="button" aria-label="关闭">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+        <input id="browser-url" placeholder="搜索或输入网址" spellcheck="false" autocomplete="off" />
+        <button class="icon-btn" id="browser-go" type="button" aria-label="打开">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+        </button>
+      </div>
+      <div class="browser-hint" id="browser-hint">正在加载…</div>
+      <iframe id="browser-frame" title="远程浏览器" referrerpolicy="no-referrer"></iframe>
     </div>
 
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
