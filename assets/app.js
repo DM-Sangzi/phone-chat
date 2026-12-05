@@ -12,7 +12,7 @@ const MODELS = {
   'deepseek-v4-pro': { label: 'V4 Pro', vision: false },
 };
 const LEGACY_MODELS = { 'deepseek-chat': 'deepseek-flash', 'deepseek-reasoner': 'deepseek-v4-pro' };
-const BUILD = '2026-12-05 诊断版';
+const BUILD = '2026-12-05 诊断页';
 const SUGGESTIONS_FALLBACK = '新对话';
 const MAX_IMAGES = 4;
 const MAX_FILES = 4;
@@ -1742,6 +1742,85 @@ document.addEventListener('visibilitychange', () => {
   syncNow();
 });
 
+/* ---------------- 网络诊断（?diag=1） ---------------- */
+
+async function runDiagnostics() {
+  const lines = [];
+  const push = (label, value) => lines.push(`${label}：${value}`);
+  const key = state.apiKey;
+
+  push('页面地址', location.origin + location.pathname);
+  push('联网状态', navigator.onLine ? '在线' : '离线');
+  push('SW 接管', navigator.serviceWorker?.controller ? '是' : '否');
+  push('API Key', key ? `已填（${key.slice(0, 7)}…）` : '未填');
+  push('UA', navigator.userAgent.slice(0, 70));
+
+  const timeIt = async (label, run) => {
+    const start = performance.now();
+    try {
+      const value = await run();
+      push(label, `${value}（${Math.round(performance.now() - start)}ms）`);
+    } catch (error) {
+      push(label, `失败 ${Math.round(performance.now() - start)}ms → ${error?.message ?? error}`);
+    }
+  };
+
+  // 1. 纯 TLS/DNS：不带 key，401 也说明连通
+  await timeIt('models 接口', async () => {
+    const res = await fetch('https://api.deepseek.com/models', { cache: 'no-store' });
+    return `HTTP ${res.status}`;
+  });
+
+  // 2. 带 key 的真实请求（问一句，立刻取消）
+  await timeIt('对话接口', async () => {
+    if (!key) return '跳过（未填 key）';
+    const res = await fetch('https://api.deepseek.com/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+      body: JSON.stringify({ model: 'deepseek-flash', messages: [{ role: 'user', content: 'ping' }] }),
+    });
+    await res.body?.cancel().catch(() => {});
+    return `HTTP ${res.status}`;
+  });
+
+  // 3. 跨域预检
+  await timeIt('CORS 预检', async () => {
+    const res = await fetch('https://api.deepseek.com/chat/completions', {
+      method: 'OPTIONS',
+      headers: {
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'authorization,content-type',
+      },
+    });
+    return `HTTP ${res.status} · ACAO=${res.headers.get('access-control-allow-origin') ?? '无'}`;
+  });
+
+  // 4. 站点自身
+  await timeIt('本站资源', async () => {
+    const res = await fetch('./assets/app.js?diag=' + Date.now(), { cache: 'no-store' });
+    return `HTTP ${res.status}`;
+  });
+
+  const box = document.createElement('div');
+  box.className = 'diag';
+  const title = document.createElement('h2');
+  title.textContent = '网络诊断';
+  const pre = document.createElement('pre');
+  pre.textContent = lines.join('\n');
+  const again = document.createElement('button');
+  again.type = 'button';
+  again.className = 'primary-btn';
+  again.textContent = '重新测试';
+  again.addEventListener('click', () => runDiagnostics());
+  const hint = document.createElement('p');
+  hint.className = 'diag-hint';
+  hint.textContent = '把上面这段截图发给大肥鱼就行。';
+
+  box.append(title, pre, again, hint);
+  document.body.innerHTML = '';
+  document.body.appendChild(box);
+}
+
 /* ---------------- boot ---------------- */
 
 function boot() {
@@ -1758,6 +1837,11 @@ function boot() {
   if (syncReady()) setTimeout(() => syncNow(), 1500);
 
   if (!state.apiKey && !state.passcode) openGate();
+
+  if (new URLSearchParams(location.search).has('diag')) {
+    runDiagnostics();
+    return;
+  }
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
