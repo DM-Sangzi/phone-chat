@@ -12,7 +12,7 @@ const MODELS = {
   'deepseek-v4-pro': { label: 'V4 Pro', vision: false },
 };
 const LEGACY_MODELS = { 'deepseek-chat': 'deepseek-flash', 'deepseek-reasoner': 'deepseek-v4-pro' };
-const BUILD = '2026-12-05 自动重试';
+const BUILD = '2026-12-05 抗抖动';
 const SUGGESTIONS_FALLBACK = '新对话';
 const MAX_IMAGES = 4;
 const MAX_FILES = 4;
@@ -767,16 +767,20 @@ async function readDeepSeek(response, onEvent) {
   }
 }
 
-// 网络抖动时自动重试一次（被主动中断的除外）
-async function fetchRetry(url, init, attempts = 2) {
+// 网络抖动时退避重试：1s → 2.5s，共 3 次；被主动中断的立刻放弃
+async function fetchRetry(url, init, { attempts = 3, onRetry } = {}) {
   let lastError;
-  for (let i = 0; i < attempts; i++) {
+  for (let index = 0; index < attempts; index++) {
     try {
       return await fetch(url, init);
     } catch (error) {
       lastError = error;
       if (error?.name === 'AbortError') throw error;
-      if (i < attempts - 1) await new Promise((resolve) => setTimeout(resolve, 1200));
+      if (index < attempts - 1) {
+        const wait = Math.round(1000 * Math.pow(2.5, index));
+        onRetry?.(index + 1, attempts, wait);
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
     }
   }
   throw lastError;
@@ -793,6 +797,9 @@ function describeError(status, detail) {
 
 // fetch 抛错时浏览器给的文案各不相同，统一翻译成能指导动作的话
 function describeNetworkError(error) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return '手机当前处于离线状态。恢复网络后点「重试」即可。';
+  }
   const text = String(error?.message ?? '');
   if (/failed to fetch|load failed|networkerror|network error|err_/i.test(text)) {
     return '连不上 DeepSeek 服务器。可能是网络被拦、正在切换网络，或开了代理。换个 Wi-Fi/5G 再试，或点「重试」。';
@@ -1121,15 +1128,25 @@ async function streamReply(convo, assistant) {
 
     if (state.apiKey) {
       // 直连：浏览器 → DeepSeek，key 不出这台手机
-      const response = await fetchRetry(DEEPSEEK_URL, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${state.apiKey}`,
+      const response = await fetchRetry(
+        DEEPSEEK_URL,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${state.apiKey}`,
+          },
+          body: JSON.stringify({ model, messages: finalMessages, stream: true, stream_options: { include_usage: true } }),
+          signal: controller.signal,
         },
-        body: JSON.stringify({ model, messages: finalMessages, stream: true, stream_options: { include_usage: true } }),
-        signal: controller.signal,
-      });
+        {
+          onRetry: (attempt, total) => {
+            noteEl.hidden = false;
+            noteEl.textContent = `网络不稳定，正在重试（${attempt}/${total - 1}）…`;
+          },
+        },
+      );
+      noteEl.hidden = true;
 
       if (response.status === 401) {
         state.apiKey = '';
@@ -1763,6 +1780,10 @@ document.addEventListener('visibilitychange', () => {
   if (Date.now() - state.sync.lastSync < 30000) return;
   syncNow();
 });
+
+// 网络状态变化时给个提示，别让人对着转圈猜
+window.addEventListener('offline', () => toast('网络已断开'));
+window.addEventListener('online', () => toast('网络已恢复'));
 
 /* ---------------- 网络诊断（?diag=1） ---------------- */
 
