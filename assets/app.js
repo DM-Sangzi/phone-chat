@@ -12,7 +12,7 @@ const MODELS = {
   'deepseek-v4-pro': { label: 'V4 Pro', vision: false },
 };
 const LEGACY_MODELS = { 'deepseek-chat': 'deepseek-flash', 'deepseek-reasoner': 'deepseek-v4-pro' };
-const BUILD = '2026-12-05 抗抖动';
+const BUILD = '2026-12-05 远程搜索';
 const SUGGESTIONS_FALLBACK = '新对话';
 const MAX_IMAGES = 4;
 const MAX_FILES = 4;
@@ -69,6 +69,7 @@ const state = {
   authMode: 'key',
   webSearch: false,
   sync: { repo: '', token: '', lastSync: 0 },
+  remote: { url: '', token: '' },
   attachments: [],
   streaming: false,
   controller: null,
@@ -100,6 +101,12 @@ function load() {
         repo: typeof data.sync.repo === 'string' ? data.sync.repo : '',
         token: typeof data.sync.token === 'string' ? data.sync.token : '',
         lastSync: typeof data.sync.lastSync === 'number' ? data.sync.lastSync : 0,
+      };
+    }
+    if (data.remote && typeof data.remote === 'object') {
+      state.remote = {
+        url: typeof data.remote.url === 'string' ? data.remote.url : '',
+        token: typeof data.remote.token === 'string' ? data.remote.token : '',
       };
     }
     if (typeof data.apiKey === 'string') state.apiKey = data.apiKey;
@@ -153,6 +160,7 @@ function save() {
         authMode: state.authMode,
         webSearch: state.webSearch,
         sync: state.sync,
+        remote: state.remote,
       }),
     );
   } catch {
@@ -186,6 +194,14 @@ const el = {
   clearAll: $('btn-clear-all'),
   settings: $('btn-settings'),
   syncBtn: $('btn-sync'),
+  remoteBtn: $('btn-remote'),
+  remoteGate: $('remote-gate'),
+  remoteForm: $('remote-form'),
+  remoteUrl: $('remote-url'),
+  remoteToken: $('remote-token'),
+  remoteError: $('remote-error'),
+  remoteStatus: $('remote-status'),
+  remoteClose: $('remote-close'),
   syncGate: $('sync-gate'),
   syncForm: $('sync-form'),
   syncRepo: $('sync-repo'),
@@ -629,6 +645,7 @@ function renderDrawer() {
   );
   el.usageTotal.textContent = total ? `本机累计 ${total.toLocaleString('zh-CN')} tokens` : '本机还没有 token 用量';
   updateSyncButton();
+  updateRemoteButton();
 }
 
 /* ---------------- gate ---------------- */
@@ -864,6 +881,39 @@ function stripHtml(text) {
 async function runWebSearch(query) {
   const keyword = String(query ?? '').trim().slice(0, 200);
   if (!keyword) return '（搜索关键词为空）';
+
+  // 优先走用户自己的电脑：能拿谷歌/必应的真实结果，也不受大陆线路干扰
+  if (remoteReady()) {
+    try {
+      const wantsNews = /新闻|最新|今天|昨天|最近|突发|消息|发生了什么/.test(keyword);
+      const blocks = [];
+
+      const web = await remoteSearch(keyword, 'web');
+      if (web.length) {
+        blocks.push(
+          '【网页搜索 · 来自用户的电脑】\n' +
+            web
+              .map((item, index) => `${index + 1}. ${item.title}\n   ${item.snippet}\n   ${item.url}`)
+              .join('\n'),
+        );
+      }
+
+      if (wantsNews) {
+        const news = await remoteSearch(keyword, 'news');
+        if (news.length) {
+          blocks.push(
+            '【最新新闻 · 来自用户的电脑】\n' +
+              news.map((item, index) => `${index + 1}. ${item.title}\n   ${item.url}`).join('\n'),
+          );
+        }
+      }
+
+      if (blocks.length) return `搜索关键词：${keyword}\n\n${blocks.join('\n\n')}`.slice(0, 8000);
+    } catch {
+      /* 隧道断了就退回下面的本地源 */
+    }
+  }
+
   const encoded = encodeURIComponent(keyword);
 
   const sogouTask = fetch(`https://r.jina.ai/https://www.sogou.com/web?query=${encoded}`, {
@@ -1577,6 +1627,91 @@ el.empty.addEventListener('click', (event) => {
   if (chip) send(chip.dataset.prompt);
 });
 
+/* ---------------- 远程搜索（走用户自己的电脑） ---------------- */
+
+function remoteReady() {
+  return Boolean(state.remote.url && state.remote.token);
+}
+
+function updateRemoteButton() {
+  el.remoteBtn.textContent = remoteReady() ? '远程搜索（已开启）' : '远程搜索（未开启）';
+}
+
+function setRemoteStatus(text) {
+  if (el.remoteStatus) el.remoteStatus.textContent = text;
+}
+
+function openRemoteGate() {
+  el.remoteUrl.value = state.remote.url;
+  el.remoteToken.value = state.remote.token;
+  el.remoteError.hidden = true;
+  setRemoteStatus(remoteReady() ? '已配置。点「保存并测试」验证一次。' : '');
+  el.remoteGate.hidden = false;
+  setTimeout(() => el.remoteUrl.focus(), 60);
+}
+
+function closeRemoteGate() {
+  el.remoteGate.hidden = true;
+}
+
+async function remoteSearch(query, kind = 'web') {
+  const base = state.remote.url.replace(/\/+$/, '');
+  const timeout = typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+    ? AbortSignal.timeout(9000)
+    : undefined;
+  const res = await fetch(`${base}/search`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-token': state.remote.token },
+    body: JSON.stringify({ q: query, kind }),
+    signal: timeout,
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  if (!data.ok) throw new Error(data.error ?? '搜索失败');
+  return Array.isArray(data.results) ? data.results : [];
+}
+
+el.remoteBtn.addEventListener('click', () => {
+  closeDrawer();
+  openRemoteGate();
+});
+
+el.remoteClose.addEventListener('click', closeRemoteGate);
+
+el.remoteForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const url = el.remoteUrl.value.trim().replace(/\/+$/, '');
+  const token = el.remoteToken.value.trim();
+
+  if (!/^https:\/\/[^\s/]+/i.test(url)) {
+    el.remoteError.hidden = false;
+    el.remoteError.textContent = '地址要写成 https:// 开头，例如 https://xxx.trycloudflare.com';
+    return;
+  }
+  if (!token) {
+    el.remoteError.hidden = false;
+    el.remoteError.textContent = '还差一个口令';
+    return;
+  }
+
+  state.remote = { url, token };
+  save();
+  el.remoteError.hidden = true;
+  updateRemoteButton();
+  setRemoteStatus('测试中…');
+
+  try {
+    const results = await remoteSearch('重庆', 'web');
+    setRemoteStatus(`连接成功，试搜返回 ${results.length} 条结果 ✅`);
+    toast('远程搜索已连接');
+    setTimeout(closeRemoteGate, 1200);
+  } catch (error) {
+    setRemoteStatus('');
+    el.remoteError.hidden = false;
+    el.remoteError.textContent = `连不上：${error?.message ?? '未知错误'}。检查隧道是否还在运行，或口令对不对。`;
+  }
+});
+
 /* ---------------- 云同步（用 GitHub 私有仓库当存储） ---------------- */
 
 function toBase64(text) {
@@ -1876,6 +2011,7 @@ function boot() {
   autosize();
   updateSendButton();
   updateSyncButton();
+  updateRemoteButton();
 
   if (syncReady()) setTimeout(() => syncNow(), 1500);
 
