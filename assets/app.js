@@ -12,7 +12,7 @@ const MODELS = {
   'deepseek-v4-pro': { label: 'V4 Pro', vision: false },
 };
 const LEGACY_MODELS = { 'deepseek-chat': 'deepseek-flash', 'deepseek-reasoner': 'deepseek-v4-pro' };
-const BUILD = '2026-12-05 诊断页';
+const BUILD = '2026-12-05 自动重试';
 const SUGGESTIONS_FALLBACK = '新对话';
 const MAX_IMAGES = 4;
 const MAX_FILES = 4;
@@ -522,6 +522,13 @@ function messageNode(message) {
     retry.textContent = '重试';
     retry.addEventListener('click', () => retryReply());
     wrap.appendChild(retry);
+
+    const diag = document.createElement('button');
+    diag.type = 'button';
+    diag.className = 'chip-btn retry-btn';
+    diag.textContent = '诊断';
+    diag.addEventListener('click', () => runDiagnostics());
+    wrap.appendChild(diag);
   }
 
   if (message.content) {
@@ -760,6 +767,21 @@ async function readDeepSeek(response, onEvent) {
   }
 }
 
+// 网络抖动时自动重试一次（被主动中断的除外）
+async function fetchRetry(url, init, attempts = 2) {
+  let lastError;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fetch(url, init);
+    } catch (error) {
+      lastError = error;
+      if (error?.name === 'AbortError') throw error;
+      if (i < attempts - 1) await new Promise((resolve) => setTimeout(resolve, 1200));
+    }
+  }
+  throw lastError;
+}
+
 function describeError(status, detail) {
   const message = detail?.error?.message;
   if (status === 401) return 'API Key 无效';
@@ -805,7 +827,7 @@ function buildApiMessages(messages) {
 }
 
 async function callOnce(messages, extra, signal, model) {
-  const response = await fetch(DEEPSEEK_URL, {
+  const response = await fetchRetry(DEEPSEEK_URL, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${state.apiKey}` },
     body: JSON.stringify({ model, messages, stream: false, ...extra }),
@@ -1099,7 +1121,7 @@ async function streamReply(convo, assistant) {
 
     if (state.apiKey) {
       // 直连：浏览器 → DeepSeek，key 不出这台手机
-      const response = await fetch(DEEPSEEK_URL, {
+      const response = await fetchRetry(DEEPSEEK_URL, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
