@@ -12,7 +12,7 @@ const MODELS = {
   'deepseek-v4-pro': { label: 'V4 Pro', vision: false },
 };
 const LEGACY_MODELS = { 'deepseek-chat': 'deepseek-flash', 'deepseek-reasoner': 'deepseek-v4-pro' };
-const BUILD = '2026-12-05 远程搜索';
+const BUILD = '2026-12-05 远程浏览器';
 const SUGGESTIONS_FALLBACK = '新对话';
 const MAX_IMAGES = 4;
 const MAX_FILES = 4;
@@ -195,6 +195,13 @@ const el = {
   settings: $('btn-settings'),
   syncBtn: $('btn-sync'),
   remoteBtn: $('btn-remote'),
+  browserBtn: $('btn-browser'),
+  browser: $('browser'),
+  browserUrl: $('browser-url'),
+  browserGo: $('browser-go'),
+  browserClose: $('browser-close'),
+  browserFrame: $('browser-frame'),
+  browserHint: $('browser-hint'),
   remoteGate: $('remote-gate'),
   remoteForm: $('remote-form'),
   remoteUrl: $('remote-url'),
@@ -1710,6 +1717,60 @@ el.remoteForm.addEventListener('submit', async (event) => {
     el.remoteError.hidden = false;
     el.remoteError.textContent = `连不上：${error?.message ?? '未知错误'}。检查隧道是否还在运行，或口令对不对。`;
   }
+});
+
+/* ---------------- 远程浏览器（iframe + 电脑端代理） ---------------- */
+
+function browserTarget(input) {
+  const text = String(input ?? '').trim();
+  if (!text) return null;
+  if (/^https?:\/\//i.test(text)) return text;
+  if (/^[\w-]+(\.[\w-]+)+([/?#].*)?$/.test(text)) return 'https://' + text;
+  return 'https://www.bing.com/search?q=' + encodeURIComponent(text);
+}
+
+function loadInBrowser(target) {
+  const base = state.remote.url.replace(/\/+$/, '');
+  el.browserUrl.value = target;
+  el.browserHint.hidden = false;
+  el.browserHint.textContent = '正在通过电脑加载…';
+  el.browserFrame.src = `${base}/browse?url=${encodeURIComponent(target)}&k=${encodeURIComponent(state.remote.token)}`;
+}
+
+function openBrowser(initial) {
+  if (!remoteReady()) {
+    openRemoteGate();
+    toast('浏览器要用电脑当出口，先把远程搜索配好');
+    return;
+  }
+  el.browser.hidden = false;
+  loadInBrowser(initial || 'https://www.bing.com/');
+}
+
+el.browserBtn.addEventListener('click', () => {
+  closeDrawer();
+  openBrowser();
+});
+
+el.browserClose.addEventListener('click', () => {
+  el.browser.hidden = true;
+  el.browserFrame.src = 'about:blank';
+});
+
+el.browserGo.addEventListener('click', () => {
+  const target = browserTarget(el.browserUrl.value);
+  if (target) loadInBrowser(target);
+});
+
+el.browserUrl.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  const target = browserTarget(el.browserUrl.value);
+  if (target) loadInBrowser(target);
+});
+
+el.browserFrame.addEventListener('load', () => {
+  el.browserHint.hidden = true;
 });
 
 /* ---------------- 云同步（用 GitHub 私有仓库当存储） ---------------- */
