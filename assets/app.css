@@ -1255,6 +1255,62 @@ textarea {
   }
 }
 
+/* ---------- 远程浏览器 ---------- */
+.browser {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+  background: var(--bg);
+}
+
+.browser-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+#browser-url {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  font-size: 15px;
+  outline: none;
+}
+
+#browser-url:focus {
+  border-color: var(--accent);
+}
+
+#browser-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  border: 0;
+  background: #fff;
+}
+
+.browser-hint {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 2;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(20, 22, 28, 0.85);
+  color: #fff;
+  font-size: 12.5px;
+  transform: translate(-50%, -50%);
+}
+
 /* ---------- 诊断页 ---------- */
 .diag {
   max-width: 640px;
